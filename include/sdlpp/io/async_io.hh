@@ -281,9 +281,10 @@ namespace sdlpp {
                         return nullptr;
                     }
 
+                    const std::size_t bytes = size; // the buffer's size, so it fits in a size_t
                     auto handle = std::make_shared <task_handle>(task_handle{
                         async_io_task_type::read,
-                        static_cast <std::size_t>(size),
+                        bytes,
                         std::chrono::steady_clock::now()
                     });
 
@@ -314,7 +315,7 @@ namespace sdlpp {
                 std::uint64_t size,
                 std::vector <std::uint8_t>& buffer) noexcept {
                 try {
-                    buffer.resize(static_cast <std::size_t>(size));
+                    buffer.resize(size);
                     return read_async(offset, buffer.data(), size);
                 } catch (...) {
                     return nullptr;
@@ -337,9 +338,10 @@ namespace sdlpp {
                         return nullptr;
                     }
 
+                    const std::size_t bytes = size; // the buffer's size, so it fits in a size_t
                     auto handle = std::make_shared <task_handle>(task_handle{
                         async_io_task_type::write,
-                        static_cast <std::size_t>(size),
+                        bytes,
                         std::chrono::steady_clock::now()
                     });
 

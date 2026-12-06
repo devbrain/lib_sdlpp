@@ -157,7 +157,8 @@ namespace sdlpp {
          * @return Equivalent time_point
          */
         [[nodiscard]] static time_point from_time_t(std::time_t t) noexcept {
-            auto ns = static_cast <Sint64>(t) * 1'000'000'000;
+            const Sint64 seconds = t; // 64 bits before scaling, whatever time_t is
+            auto ns = seconds * 1'000'000'000;
             return time_point(duration(ns));
         }
     };

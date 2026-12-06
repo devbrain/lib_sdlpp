@@ -227,8 +227,8 @@ public:
         auto line = euler::dda::make_line_iterator(p0, p1);
         while (line != euler::dda::line_iterator<float>::end()) {
             auto pixel = *line;
-            int x = static_cast<int>(pixel.pos.x);
-            int y = static_cast<int>(pixel.pos.y);
+            int x = pixel.pos.x;
+            int y = pixel.pos.y;
 
             if (clip_point(x, y)) {
                 put_pixel(x, y, mapped_color_);
@@ -286,8 +286,8 @@ public:
         auto top_line = euler::dda::make_line_iterator(tl, tr);
         while (top_line != euler::dda::line_iterator<float>::end()) {
             auto pixel = *top_line;
-            int px = static_cast<int>(pixel.pos.x);
-            int py = static_cast<int>(pixel.pos.y);
+            int px = pixel.pos.x;
+            int py = pixel.pos.y;
             if (clip_point(px, py)) {
                 put_pixel(px, py, mapped_color_);
             }
@@ -298,8 +298,8 @@ public:
         auto bottom_line = euler::dda::make_line_iterator(bl, br);
         while (bottom_line != euler::dda::line_iterator<float>::end()) {
             auto pixel = *bottom_line;
-            int px = static_cast<int>(pixel.pos.x);
-            int py = static_cast<int>(pixel.pos.y);
+            int px = pixel.pos.x;
+            int py = pixel.pos.y;
             if (clip_point(px, py)) {
                 put_pixel(px, py, mapped_color_);
             }
@@ -313,8 +313,8 @@ public:
             auto left_line = euler::dda::make_line_iterator(left_start, left_end);
             while (left_line != euler::dda::line_iterator<float>::end()) {
                 auto pixel = *left_line;
-                int px = static_cast<int>(pixel.pos.x);
-                int py = static_cast<int>(pixel.pos.y);
+                int px = pixel.pos.x;
+                int py = pixel.pos.y;
                 if (clip_point(px, py)) {
                     put_pixel(px, py, mapped_color_);
                 }
@@ -329,8 +329,8 @@ public:
             auto right_line = euler::dda::make_line_iterator(right_start, right_end);
             while (right_line != euler::dda::line_iterator<float>::end()) {
                 auto pixel = *right_line;
-                int px = static_cast<int>(pixel.pos.x);
-                int py = static_cast<int>(pixel.pos.y);
+                int px = pixel.pos.x;
+                int py = pixel.pos.y;
                 if (clip_point(px, py)) {
                     put_pixel(px, py, mapped_color_);
                 }
@@ -458,8 +458,8 @@ public:
         while (line != euler::dda::thick_line_iterator<float>::end()) {
             auto pixel = *line;
             euler::dda::pixel<int> int_pixel;
-            int_pixel.pos.x = static_cast<int>(pixel.pos.x);
-            int_pixel.pos.y = static_cast<int>(pixel.pos.y);
+            int_pixel.pos.x = pixel.pos.x;
+            int_pixel.pos.y = pixel.pos.y;
             writer.write(int_pixel);
             ++line;
         }
@@ -750,8 +750,8 @@ public:
         while (circle != euler::dda::circle_iterator<float>::end()) {
             auto pixel = *circle;
             euler::dda::pixel<int> int_pixel;
-            int_pixel.pos.x = static_cast<int>(pixel.pos.x);
-            int_pixel.pos.y = static_cast<int>(pixel.pos.y);
+            int_pixel.pos.x = pixel.pos.x;
+            int_pixel.pos.y = pixel.pos.y;
             writer.write(int_pixel);
             ++circle;
         }
@@ -787,9 +787,9 @@ public:
         auto filled = euler::dda::make_filled_circle_iterator(c, static_cast<float>(radius));
         while (filled != euler::dda::filled_circle_iterator<float>::end()) {
             auto span = *filled;
-            int y = static_cast<int>(span.y);
-            int x_start = static_cast<int>(span.x_start);
-            int x_end = static_cast<int>(span.x_end);
+            int y = span.y;
+            int x_start = span.x_start;
+            int x_end = span.x_end;
             
             // Draw horizontal span with clipping
             if (y >= 0 && y < surface_->h) {
@@ -844,8 +844,8 @@ public:
         while (ellipse != euler::dda::ellipse_iterator<float>::end()) {
             auto pixel = *ellipse;
             euler::dda::pixel<int> int_pixel;
-            int_pixel.pos.x = static_cast<int>(pixel.pos.x);
-            int_pixel.pos.y = static_cast<int>(pixel.pos.y);
+            int_pixel.pos.x = pixel.pos.x;
+            int_pixel.pos.y = pixel.pos.y;
             writer.write(int_pixel);
             ++ellipse;
         }
@@ -882,9 +882,9 @@ public:
         auto filled = euler::dda::make_filled_ellipse_iterator(c, static_cast<float>(rx), static_cast<float>(ry));
         while (filled != euler::dda::filled_ellipse_iterator<float>::end()) {
             auto span = *filled;
-            int y = static_cast<int>(span.y);
-            int x_start = static_cast<int>(span.x_start);
-            int x_end = static_cast<int>(span.x_end);
+            int y = span.y;
+            int x_start = span.x_start;
+            int x_end = span.x_end;
             
             // Draw horizontal span with clipping
             if (y >= 0 && y < surface_->h) {
@@ -942,8 +942,8 @@ public:
         while (arc != euler::dda::ellipse_iterator<float>::end()) {
             auto pixel = *arc;
             euler::dda::pixel<int> int_pixel;
-            int_pixel.pos.x = static_cast<int>(pixel.pos.x);
-            int_pixel.pos.y = static_cast<int>(pixel.pos.y);
+            int_pixel.pos.x = pixel.pos.x;
+            int_pixel.pos.y = pixel.pos.y;
             writer.write(int_pixel);
             ++arc;
         }
@@ -1195,8 +1195,8 @@ public:
             while (line != euler::dda::line_iterator<float>::end()) {
                 auto pixel = *line;
                 euler::dda::pixel<int> int_pixel;
-                int_pixel.pos.x = static_cast<int>(pixel.pos.x);
-                int_pixel.pos.y = static_cast<int>(pixel.pos.y);
+                int_pixel.pos.x = pixel.pos.x;
+                int_pixel.pos.y = pixel.pos.y;
                 line_writer.write(int_pixel);
                 ++line;
             }
@@ -1220,8 +1220,8 @@ public:
             while (line != euler::dda::line_iterator<float>::end()) {
                 auto pixel = *line;
                 euler::dda::pixel<int> int_pixel;
-                int_pixel.pos.x = static_cast<int>(pixel.pos.x);
-                int_pixel.pos.y = static_cast<int>(pixel.pos.y);
+                int_pixel.pos.x = pixel.pos.x;
+                int_pixel.pos.y = pixel.pos.y;
                 line_writer.write(int_pixel);
                 ++line;
             }
@@ -1457,8 +1457,8 @@ public:
             while (line != euler::dda::line_iterator<float>::end()) {
                 auto pixel = *line;
                 euler::dda::pixel<int> int_pixel;
-                int_pixel.pos.x = static_cast<int>(pixel.pos.x);
-                int_pixel.pos.y = static_cast<int>(pixel.pos.y);
+                int_pixel.pos.x = pixel.pos.x;
+                int_pixel.pos.y = pixel.pos.y;
                 line_writer.write(int_pixel);
                 ++line;
             }
