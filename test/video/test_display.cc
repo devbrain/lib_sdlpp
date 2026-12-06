@@ -3,6 +3,8 @@
 //
 
 #include <doctest/doctest.h>
+#include <algorithm>
+#include <cstddef>
 #include <vector>
 #include <iostream>
 
@@ -189,10 +191,8 @@ TEST_SUITE("display") {
             auto modes_result = display.get_fullscreen_modes();
             CHECK(modes_result.has_value());
             if (modes_result) {
+                // A display may have no fullscreen modes (the dummy and offscreen drivers)
                 const auto& modes = *modes_result;
-                CHECK(modes.size() > 0);  // Should have at least one mode
-                
-                // Check all modes are valid
                 for (const auto& mode : modes) {
                     CHECK(mode.width > 0);
                     CHECK(mode.height > 0);
@@ -204,9 +204,19 @@ TEST_SUITE("display") {
         }
         
         SUBCASE("closest fullscreen mode") {
+            // SDL finds a closest mode when a fullscreen mode is at least the size asked
+            // for, counting high density modes only when they are asked for
+            auto modes_result = display.get_fullscreen_modes();
+            REQUIRE(modes_result.has_value());
+            const auto has_mode_for = [&modes = *modes_result](std::size_t w, std::size_t h, bool high_density) {
+                return std::any_of(modes.begin(), modes.end(), [&](const auto& m) {
+                    return m.width >= w && m.height >= h && (high_density || m.pixel_density <= 1.0f);
+                });
+            };
+            
             // Try to find a mode close to 1920x1080
             auto mode_result = display.get_closest_fullscreen_mode(1920, 1080);
-            CHECK(mode_result.has_value());
+            CHECK(mode_result.has_value() == has_mode_for(1920, 1080, false));
             if (mode_result) {
                 const auto& mode = *mode_result;
                 CHECK(mode.width > 0);
@@ -217,11 +227,11 @@ TEST_SUITE("display") {
             
             // Try with refresh rate preference
             auto mode_60hz = display.get_closest_fullscreen_mode(1920, 1080, 60.0f);
-            CHECK(mode_60hz.has_value());
+            CHECK(mode_60hz.has_value() == has_mode_for(1920, 1080, false));
             
             // Try with high DPI modes
             auto mode_hidpi = display.get_closest_fullscreen_mode(1920, 1080, 0.0f, true);
-            CHECK(mode_hidpi.has_value());
+            CHECK(mode_hidpi.has_value() == has_mode_for(1920, 1080, true));
         }
     }
     
