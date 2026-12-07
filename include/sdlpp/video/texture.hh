@@ -172,6 +172,28 @@ namespace sdlpp {
             }
 
             /**
+             * @brief Get the pixel format the texture was created with
+             *
+             * SDL records it at creation (SDL_PROP_TEXTURE_FORMAT_NUMBER) and it never changes. It is
+             * the format SDL chose, which for a texture made from a surface can differ from the
+             * surface's.
+             * @return Expected containing the format, or error message
+             */
+            [[nodiscard]] expected <pixel_format_enum, std::string> get_format() const {
+                auto props = get_properties();
+                if (!props) {
+                    return make_unexpectedf(props.error());
+                }
+
+                const auto format = SDL_GetNumberProperty(*props, SDL_PROP_TEXTURE_FORMAT_NUMBER,
+                                                          SDL_PIXELFORMAT_UNKNOWN);
+                if (format == SDL_PIXELFORMAT_UNKNOWN) {
+                    return make_unexpectedf("Texture format is unknown");
+                }
+                return static_cast <pixel_format_enum>(format);
+            }
+
+            /**
              * @brief Get the renderer that created this texture
              *
              * The renderer is borrowed, not owned: it must not be wrapped in an owning

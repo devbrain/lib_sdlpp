@@ -384,6 +384,25 @@ TEST_SUITE("renderer and texture") {
             CHECK(*got == texture_access::static_access);
         }
 
+        SUBCASE("texture format") {
+            for (const auto format : {pixel_format_enum::RGBA8888, pixel_format_enum::ARGB8888}) {
+                auto tex = texture::create(rend, format, texture_access::streaming, 8, 8);
+                REQUIRE(tex.has_value());
+                auto got = tex->get_format();
+                REQUIRE(got.has_value());
+                CHECK(*got == format);
+            }
+
+            // From a surface, SDL picks the format: a known one, whatever it is.
+            auto surf = surface::create_rgb(4, 4, pixel_format_enum::RGBA8888);
+            REQUIRE(surf.has_value());
+            auto from_surface = texture::create(rend, *surf);
+            REQUIRE(from_surface.has_value());
+            auto got = from_surface->get_format();
+            REQUIRE(got.has_value());
+            CHECK(*got != pixel_format_enum::unknown);
+        }
+
         SUBCASE("texture renderer") {
             auto tex = texture::create(rend, pixel_format_enum::RGBA8888, texture_access::target, 8, 8);
             REQUIRE(tex.has_value());
@@ -690,6 +709,9 @@ TEST_SUITE("renderer and texture") {
 
             auto access = invalid_tex.get_access();
             CHECK(!access.has_value());
+
+            auto format = invalid_tex.get_format();
+            CHECK(!format.has_value());
 
             auto owner = invalid_tex.get_renderer();
             CHECK(!owner.has_value());
