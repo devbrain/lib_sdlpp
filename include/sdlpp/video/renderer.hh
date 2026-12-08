@@ -1103,6 +1103,22 @@ namespace sdlpp {
             }
 
             /**
+             * @brief Whether the renderer can repeat (texture_address_mode::wrap) a texture whose
+             *        width or height is not a power of two (SDL_PROP_RENDERER_TEXTURE_WRAPPING_BOOLEAN).
+             *
+             * Where it cannot, SDL clamps such a texture's coordinates instead of wrapping them, along
+             * each axis whose size is not a power of two, without an error.
+             * @return Expected containing the answer, or error message
+             */
+            [[nodiscard]] expected <bool, std::string> can_wrap_npot_textures() const {
+                auto props = get_properties();
+                if (!props) {
+                    return make_unexpectedf(props.error());
+                }
+                return SDL_GetBooleanProperty(*props, SDL_PROP_RENDERER_TEXTURE_WRAPPING_BOOLEAN, false);
+            }
+
+            /**
              * @brief Read the current target's pixels back to the CPU.
              *
              * Reads the window between drawing and present (its contents are undefined after

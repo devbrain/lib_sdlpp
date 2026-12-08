@@ -15,6 +15,7 @@ TEST_CASE("renderer state wrappers reject an empty renderer") {
     CHECK_FALSE(renderer.coordinates_from_window(sdlpp::point_f{1.0f, 1.0f}));
     CHECK_FALSE(renderer.coordinates_to_window(sdlpp::point_f{1.0f, 1.0f}));
     CHECK_FALSE(renderer.get_max_texture_size());
+    CHECK_FALSE(renderer.can_wrap_npot_textures());
     CHECK_FALSE(renderer.read_pixels());
     CHECK_FALSE(renderer.has_texture_target());
     CHECK_FALSE(renderer.is_target(sdlpp::texture{}));
@@ -117,6 +118,12 @@ TEST_CASE("renderer state wrappers preserve precision and target state") {
         const auto size = renderer->get_max_texture_size();
         REQUIRE(size);
         CHECK(*size >= 0);
+    }
+
+    SUBCASE("the software renderer wraps textures of any size") {
+        const auto wraps = renderer->can_wrap_npot_textures();
+        REQUIRE(wraps);
+        CHECK(*wraps);
     }
 
     SUBCASE("read_pixels reads the current target") {
