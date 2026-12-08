@@ -126,6 +126,19 @@ TEST_CASE("renderer state wrappers preserve precision and target state") {
         CHECK(*wraps);
     }
 
+    SUBCASE("the texture address mode starts automatic and reads back what was set") {
+        using mode = sdlpp::texture_address_mode;
+        const auto found = renderer->get_texture_address_mode();
+        REQUIRE(found);
+        CHECK(*found == std::pair{mode::automatic, mode::automatic});
+
+        REQUIRE(renderer->set_texture_address_mode(mode::clamp, mode::wrap));
+        CHECK(renderer->get_texture_address_mode().value() == std::pair{mode::clamp, mode::wrap});
+
+        REQUIRE(renderer->set_texture_address_mode(mode::automatic));
+        CHECK(renderer->get_texture_address_mode().value() == std::pair{mode::automatic, mode::automatic});
+    }
+
     SUBCASE("read_pixels reads the current target") {
         REQUIRE(renderer->set_draw_color({255, 0, 0, 255}));
         REQUIRE(renderer->clear());

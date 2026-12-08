@@ -172,8 +172,9 @@ namespace sdlpp {
      * Controls how textures are sampled when UV coordinates exceed [0, 1].
      */
     enum class texture_address_mode : int {
-        clamp = SDL_TEXTURE_ADDRESS_CLAMP, ///< Clamp coordinates to edge (default)
-        wrap = SDL_TEXTURE_ADDRESS_WRAP    ///< Wrap coordinates (tile the texture)
+        automatic = SDL_TEXTURE_ADDRESS_AUTO, ///< Wrap if coordinates leave [0, 1], else clamp (SDL's default)
+        clamp = SDL_TEXTURE_ADDRESS_CLAMP,    ///< Clamp coordinates to edge
+        wrap = SDL_TEXTURE_ADDRESS_WRAP       ///< Wrap coordinates (tile the texture)
     };
 
     /**
