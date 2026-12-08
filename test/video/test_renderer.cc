@@ -919,6 +919,55 @@ TEST_SUITE("renderer and texture") {
             const auto drawn = rend.render_geometry(texture{}, vertices, indices);
             REQUIRE_FALSE(drawn.has_value());
             CHECK(drawn.error() == "Invalid texture");
+            const auto listed = rend.render_geometry(texture{}, vertices);
+            REQUIRE_FALSE(listed.has_value());
+            CHECK(listed.error() == "Invalid texture");
+        }
+
+        SUBCASE("geometry without indices takes the vertices in threes") {
+            // Two triangles, six vertices, making the quad (0,0)-(40,20).
+            const auto corner = [](float x, float y, color c, uv_pos uv) {
+                return renderer::make_vertex(point_f{x, y}, c, uv);
+            };
+            const std::vector <vertex> green_quad = {
+                corner(0, 0, colors::green, {0, 0}), corner(40, 0, colors::green, {1, 0}),
+                corner(40, 20, colors::green, {1, 1}), corner(0, 0, colors::green, {0, 0}),
+                corner(40, 20, colors::green, {1, 1}), corner(0, 20, colors::green, {0, 1})
+            };
+            auto tex_surf = surface::create_rgb(2, 2, pixel_format_enum::RGBA8888);
+            REQUIRE(tex_surf);
+            REQUIRE(tex_surf->fill(colors::white));
+            auto tex = texture::create(rend, *tex_surf);
+            REQUIRE(tex);
+            std::vector <vertex> textured_quad = green_quad;
+            for (auto& v : textured_quad) {
+                v.position.y += 30.0f;
+                v.color = colors::f::red; // modulates the white texture
+            }
+
+            REQUIRE(rend.set_draw_color(colors::black));
+            REQUIRE(rend.clear());
+            REQUIRE(rend.render_geometry(green_quad));
+            REQUIRE(rend.render_geometry(*tex, textured_quad));
+
+            auto shot = rend.read_pixels();
+            REQUIRE(shot);
+            const auto at = [&](int x, int y) {
+                const auto c = shot->get_pixel(x, y);
+                REQUIRE(c.has_value());
+                return *c;
+            };
+            CHECK(at(2, 2) == colors::green);
+            CHECK(at(37, 17) == colors::green);
+            CHECK(at(2, 32) == colors::red);
+            CHECK(at(37, 47) == colors::red);
+            CHECK(at(20, 25) == colors::black);
+
+            CHECK(rend.render_geometry(std::span <const vertex>{}).has_value()); // nothing to render
+            const auto four = rend.render_geometry(std::span <const vertex>(green_quad.data(), 4));
+            REQUIRE_FALSE(four.has_value());
+            CHECK(four.error() == "Vertex count must be multiple of 3 for triangles without indices");
+            CHECK_FALSE(rend.render_geometry(*tex, std::span <const vertex>(green_quad.data(), 5)).has_value());
         }
 
         SUBCASE("to_uv and to_texel convert between texels and fractions of the texture") {

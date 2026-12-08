@@ -843,6 +843,17 @@ namespace sdlpp {
         return detail::render_geometry(ptr.get(), texture.get(), vertices, indices);
     }
 
+    inline expected <void, std::string> renderer::render_geometry(
+        const texture& texture, std::span <const vertex> vertices) {
+        if (!ptr) {
+            return make_unexpectedf("Invalid renderer");
+        }
+        if (!texture) {
+            return make_unexpectedf("Invalid texture");
+        }
+        return detail::render_geometry_list(ptr.get(), texture.get(), vertices);
+    }
+
     inline bool renderer::is_target(const texture& target) const {
         return ptr && SDL_GetRenderTarget(ptr.get()) == (target ? target.get() : nullptr);
     }

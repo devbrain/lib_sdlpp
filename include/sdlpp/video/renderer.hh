@@ -85,6 +85,36 @@ namespace sdlpp {
             }
             return {};
         }
+
+        // SDL_RenderGeometryRaw with no index buffer: the vertices, taken in threes, are the
+        // triangles.
+        inline expected <void, std::string> render_geometry_list(SDL_Renderer* r, SDL_Texture* texture,
+                                                               std::span <const vertex> vertices) {
+            if (!r) {
+                return make_unexpectedf("Invalid renderer");
+            }
+            if (vertices.empty()) {
+                return {}; // Nothing to render
+            }
+            if (vertices.size() % 3 != 0) {
+                return make_unexpectedf("Vertex count must be multiple of 3 for triangles without indices");
+            }
+            if (vertices.size() > static_cast <std::size_t>(std::numeric_limits <int>::max())) {
+                return make_unexpectedf("Too many vertices for SDL API");
+            }
+
+            const vertex* v = vertices.data();
+            constexpr int stride = static_cast <int>(sizeof(vertex));
+            if (!SDL_RenderGeometryRaw(r, texture,
+                                       &v->position.x, stride,
+                                       reinterpret_cast <const SDL_FColor*>(&v->color), stride,
+                                       &v->tex_coord.x, stride,
+                                       static_cast <int>(vertices.size()),
+                                       nullptr, 0, 0)) {
+                return make_unexpectedf(get_error());
+            }
+            return {};
+        }
     }
 
     /**
@@ -1561,6 +1591,29 @@ namespace sdlpp {
                 std::span <const vertex> vertices,
                 std::span <const std::uint16_t> indices) {
                 return detail::render_geometry(ptr.get(), nullptr, vertices, indices);
+            }
+
+            /**
+             * @brief Render textured triangles without an index buffer: the vertices, taken in
+             *        threes, are the triangles (SDL_RenderGeometryRaw with no indices)
+             * @param texture The texture the triangles show; each vertex's tex_coord picks its point
+             * @param vertices Three per triangle; none renders nothing
+             * @return Expected<void> - empty on success, error message on failure (a vertex count
+             *         that is not a multiple of three)
+             */
+            expected <void, std::string> render_geometry(
+                const texture& texture,
+                std::span <const vertex> vertices);
+
+            /**
+             * @brief Render triangles without a texture or an index buffer, in the vertices'
+             *        colours: the vertices, taken in threes, are the triangles
+             * @param vertices Three per triangle; none renders nothing
+             * @return Expected<void> - empty on success, error message on failure (a vertex count
+             *         that is not a multiple of three)
+             */
+            expected <void, std::string> render_geometry(std::span <const vertex> vertices) {
+                return detail::render_geometry_list(ptr.get(), nullptr, vertices);
             }
 
             /**
