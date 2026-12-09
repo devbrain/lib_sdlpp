@@ -150,7 +150,7 @@ void demonstrate_open_url() {
 void demonstrate_error_handling() {
     std::cout << "\n=== Error Handling ===\n\n";
     
-    std::cout << "The open_url function returns tl::expected<void, std::string>:\n\n";
+    std::cout << "The open_url function returns sdlpp::expected<void, std::string>:\n\n";
     
     std::cout << "Example error handling:\n";
     std::cout << R"(

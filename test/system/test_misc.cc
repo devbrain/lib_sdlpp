@@ -100,7 +100,7 @@ TEST_SUITE("misc") {
         
         // The function should exist and be callable
         using result_type = decltype(sdlpp::open_url("https://example.com"));
-        static_assert(std::is_same_v<result_type, tl::expected<void, std::string>>);
+        static_assert(std::is_same_v<result_type, sdlpp::expected<void, std::string>>);
         
         // We could test with an invalid URL to see if it fails appropriately
         // but behavior is platform-dependent
