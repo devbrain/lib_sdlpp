@@ -7,6 +7,7 @@
 
 #include <sdlpp/detail/expected.hh>
 #include <sdlpp/detail/export.hh>
+#include <sdlpp/detail/line_pattern.hh>
 #include <sdlpp/video/color.hh>
 #include <sdlpp/video/line_style.hh>
 #include <sdlpp/video/blend_mode.hh>
@@ -483,26 +484,17 @@ public:
             const float length = std::sqrt(dx * dx + dy * dy);
             const float dash = line_style_.dash;
             const float gap = line_style_.gap;
-            const float period = dash + gap;
 
-            if (length <= 0.0f || period <= 0.0f) {
+            if (length <= 0.0f || !detail::makes_dashes(dash, gap)) {
                 return draw_line_thick_solid(start, end, width);
             }
 
             const float ux = dx / length;
             const float uy = dy / length;
-
-            expected<void, std::string> res{};
-            for (float s = 0.0f; s < length; s += period) {
-                const float e = std::min(s + dash, length);
-                euler::point2f p0{x1 + ux * s, y1 + uy * s};
-                euler::point2f p1{x1 + ux * e, y1 + uy * e};
-                res = draw_line_thick_solid(p0, p1, width);
-                if (!res) {
-                    return res;
-                }
-            }
-            return res;
+            return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+                return draw_line_thick_solid(euler::point2f{x1 + ux * s, y1 + uy * s},
+                                             euler::point2f{x1 + ux * e, y1 + uy * e}, width);
+            });
         } else if (line_style_.type == line_style_type::dotted) {
             const float x1 = static_cast<float>(get_x(start));
             const float y1 = static_cast<float>(get_y(start));
@@ -514,22 +506,19 @@ public:
             const float length = std::sqrt(dx * dx + dy * dy);
             const float spacing = line_style_.spacing;
 
-            if (length <= 0.0f || spacing <= 0.0f) {
-                return fill_circle(start, std::max(1, static_cast<int>(std::round(width / 2.0f))));
+            if (!detail::makes_dots(spacing)) {
+                return draw_line_thick_solid(start, end, width);
+            }
+            const int r = std::max(1, static_cast<int>(std::round(width / 2.0f)));
+            if (length <= 0.0f) {
+                return fill_circle(start, r);
             }
 
             const float ux = dx / length;
             const float uy = dy / length;
-
-            expected<void, std::string> res{};
-            for (float s = 0.0f; s <= length; s += spacing) {
-                euler::point2f p{x1 + ux * s, y1 + uy * s};
-                res = fill_circle(p, std::max(1, static_cast<int>(std::round(width / 2.0f))));
-                if (!res) {
-                    return res;
-                }
-            }
-            return res;
+            return detail::for_each_dot(length, spacing, [&](float s) {
+                return fill_circle(euler::point2f{x1 + ux * s, y1 + uy * s}, r);
+            });
         }
         return draw_line_thick_solid(start, end, width);
     }
@@ -539,7 +528,8 @@ public:
      * @param start Starting point
      * @param end Ending point
      * @param dash Length of solid dash in pixels
-     * @param gap Length of gap in pixels
+     * @param gap Length of gap in pixels; when @p dash + @p gap is under one pixel, or a
+     *            length is not finite, the line is drawn solid
      * @return Expected<void> - empty on success, error message on failure
      */
     template<point_like P1, point_like P2>
@@ -556,33 +546,24 @@ public:
         const float dx = x2 - x1;
         const float dy = y2 - y1;
         const float length = std::sqrt(dx * dx + dy * dy);
-        const float period = dash + gap;
 
-        if (length <= 0.0f || period <= 0.0f) {
+        if (length <= 0.0f || !detail::makes_dashes(dash, gap)) {
             return draw_line_solid(start, end);
         }
 
         const float ux = dx / length;
         const float uy = dy / length;
-
-        expected<void, std::string> res{};
-        for (float s = 0.0f; s < length; s += period) {
-            const float e = std::min(s + dash, length);
-            euler::point2f p0{x1 + ux * s, y1 + uy * s};
-            euler::point2f p1{x1 + ux * e, y1 + uy * e};
-            res = draw_line_solid(p0, p1);
-            if (!res) {
-                return res;
-            }
-        }
-        return res;
+        return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+            return draw_line_solid(euler::point2f{x1 + ux * s, y1 + uy * s}, euler::point2f{x1 + ux * e, y1 + uy * e});
+        });
     }
 
     /**
      * @brief Draw a dotted line
      * @param start Starting point
      * @param end Ending point
-     * @param spacing Space between dots in pixels
+     * @param spacing Space between dots in pixels; under one pixel, or not finite, the line
+     *                is drawn solid
      * @return Expected<void> - empty on success, error message on failure
      */
     template<point_like P1, point_like P2>
@@ -600,22 +581,18 @@ public:
         const float dy = y2 - y1;
         const float length = std::sqrt(dx * dx + dy * dy);
 
-        if (length <= 0.0f || spacing <= 0.0f) {
+        if (!detail::makes_dots(spacing)) {
+            return draw_line_solid(start, end);
+        }
+        if (length <= 0.0f) {
             return draw_point(start);
         }
 
         const float ux = dx / length;
         const float uy = dy / length;
-
-        expected<void, std::string> res{};
-        for (float s = 0.0f; s <= length; s += spacing) {
-            euler::point2f p{x1 + ux * s, y1 + uy * s};
-            res = draw_point(p);
-            if (!res) {
-                return res;
-            }
-        }
-        return res;
+        return detail::for_each_dot(length, spacing, [&](float s) {
+            return draw_point(euler::point2f{x1 + ux * s, y1 + uy * s});
+        });
     }
 
     /**

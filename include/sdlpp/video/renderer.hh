@@ -1836,7 +1836,8 @@ namespace sdlpp {
              * @param x2 Ending X coordinate
              * @param y2 Ending Y coordinate
              * @param dash Length of solid dash in pixels
-             * @param gap Length of gap in pixels
+             * @param gap Length of gap in pixels; when @p dash + @p gap is under one pixel, or a
+             *            length is not finite, the line is drawn solid
              * @return Expected<void> - empty on success, error message on failure
              */
             SDLPP_EXPORT expected<void, std::string> draw_line_dashed(float x1, float y1, float x2, float y2, float dash, float gap);
@@ -1846,7 +1847,8 @@ namespace sdlpp {
              * @param start Starting point
              * @param end Ending point
              * @param dash Length of solid dash in pixels
-             * @param gap Length of gap in pixels
+             * @param gap Length of gap in pixels; when @p dash + @p gap is under one pixel, or a
+             *            length is not finite, the line is drawn solid
              * @return Expected<void> - empty on success, error message on failure
              */
             template<point_like P1, point_like P2>
@@ -1864,7 +1866,8 @@ namespace sdlpp {
              * @param y1 Starting Y coordinate
              * @param x2 Ending X coordinate
              * @param y2 Ending Y coordinate
-             * @param spacing Space between dots in pixels
+             * @param spacing Space between dots in pixels; under one pixel, or not finite, the line
+             *                is drawn solid
              * @return Expected<void> - empty on success, error message on failure
              */
             SDLPP_EXPORT expected<void, std::string> draw_line_dotted(float x1, float y1, float x2, float y2, float spacing);
@@ -1873,7 +1876,8 @@ namespace sdlpp {
              * @brief Draw a dotted line
              * @param start Starting point
              * @param end Ending point
-             * @param spacing Space between dots in pixels
+             * @param spacing Space between dots in pixels; under one pixel, or not finite, the line
+             *                is drawn solid
              * @return Expected<void> - empty on success, error message on failure
              */
             template<point_like P1, point_like P2>

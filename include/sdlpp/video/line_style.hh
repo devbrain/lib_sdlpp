@@ -17,6 +17,10 @@ namespace sdlpp {
 
     /**
      * @brief Style definition for stateful line drawing
+     *
+     * Only the lengths of the current type are used. A dash plus its gap, or a dot spacing,
+     * under one pixel would cover every pixel anyway, and a length that is not finite has no
+     * period: such a style draws its lines solid.
      */
     struct line_style {
         line_style_type type = line_style_type::solid;

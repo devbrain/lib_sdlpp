@@ -93,6 +93,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enhanced platform detection with runtime device type checks
 
 ### Fixed
+- Dashed and dotted lines (`draw_line_dashed`, `draw_line_dotted`, and `draw_line` /
+  `draw_line_thick` under a dashed or dotted `line_style`, on `renderer` and
+  `surface_renderer`) no longer loop forever on a tiny length: the dashes and dots are counted,
+  not summed. A dash plus its gap, or a dot spacing, under one pixel, or a length that is not
+  finite, draws the line solid; a dot spacing of zero or less drew one dot before.
 - Fixed SDL3 API compatibility issues (function name changes, parameter updates)
 - Fixed process I/O stream lifetime management
 - Fixed locale API to work with SDL3's new count parameter

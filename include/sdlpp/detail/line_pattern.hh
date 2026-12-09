@@ -1,0 +1,83 @@
+#pragma once
+
+/**
+ * @file line_pattern.hh
+ * @brief The stepping of dashed and dotted lines, shared by renderer and surface_renderer.
+ *
+ * A pattern is drawn a dash or a dot at a time. One whose period is under a pixel would cover
+ * every pixel anyway, and one with a length that is not finite has no period, so neither makes
+ * a pattern: the line is drawn solid. The steps are counted, not summed, so a pattern always
+ * ends, however long the line.
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <type_traits>
+
+namespace sdlpp::detail {
+    /**
+     * @brief Whether dashes of @p dash pixels every @p dash + @p gap pixels make a pattern:
+     *        both lengths finite and the period at least one pixel.
+     */
+    [[nodiscard]] inline bool makes_dashes(float dash, float gap) noexcept {
+        return std::isfinite(dash) && std::isfinite(gap)
+               && static_cast<double>(dash) + static_cast<double>(gap) >= 1.0;
+    }
+
+    /**
+     * @brief Whether dots every @p spacing pixels make a pattern: @p spacing finite and at
+     *        least one pixel.
+     */
+    [[nodiscard]] inline bool makes_dots(float spacing) noexcept {
+        return std::isfinite(spacing) && spacing >= 1.0f;
+    }
+
+    /**
+     * @brief Calls @p fn(from, to) for each dash along a line @p length pixels long, distances
+     *        from its start, until @p fn returns a failure.
+     * @pre makes_dashes(@p dash, @p gap)
+     * @return The last result of @p fn; success when there was no dash.
+     */
+    template<typename F>
+    auto for_each_dash(float length, float dash, float gap, F&& fn) -> std::invoke_result_t<F&, float, float> {
+        std::invoke_result_t<F&, float, float> res{};
+        const double total = static_cast<double>(length);
+        const double period = static_cast<double>(dash) + static_cast<double>(gap);
+        for (std::uint64_t k = 0;; ++k) {
+            const double from = period * static_cast<double>(k);
+            if (!(from < total)) {
+                break;
+            }
+            const double to = std::min(from + static_cast<double>(dash), total);
+            res = fn(static_cast<float>(from), static_cast<float>(to));
+            if (!res) {
+                return res;
+            }
+        }
+        return res;
+    }
+
+    /**
+     * @brief Calls @p fn(at) for each dot along a line @p length pixels long, both ends
+     *        included, at its distance from the start, until @p fn returns a failure.
+     * @pre makes_dots(@p spacing)
+     * @return The last result of @p fn; success when there was no dot.
+     */
+    template<typename F>
+    auto for_each_dot(float length, float spacing, F&& fn) -> std::invoke_result_t<F&, float> {
+        std::invoke_result_t<F&, float> res{};
+        const double total = static_cast<double>(length);
+        for (std::uint64_t k = 0;; ++k) {
+            const double at = static_cast<double>(spacing) * static_cast<double>(k);
+            if (!(at <= total)) {
+                break;
+            }
+            res = fn(static_cast<float>(at));
+            if (!res) {
+                return res;
+            }
+        }
+        return res;
+    }
+}

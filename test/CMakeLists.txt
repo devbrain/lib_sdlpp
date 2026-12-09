@@ -38,6 +38,7 @@ add_executable(sdlpp_unittest
     video/test_renderer_geometry.cc
     video/test_surface.cc
     video/test_surface_renderer.cc
+    video/test_line_pattern.cc
     video/test_color.cc
     video/test_display.cc
     video/test_gl.cc

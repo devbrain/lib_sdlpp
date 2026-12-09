@@ -3,6 +3,7 @@
 //
 
 #include <sdlpp/video/renderer.hh>
+#include <sdlpp/detail/line_pattern.hh>
 #include <algorithm>
 #include <cmath>
 
@@ -131,46 +132,35 @@ expected<void, std::string> renderer::draw_line_thick(float x1, float y1, float 
         const float length = std::sqrt(dx * dx + dy * dy);
         const float dash = style_.dash;
         const float gap = style_.gap;
-        const float period = dash + gap;
 
-        if (length <= 0.0f || period <= 0.0f) {
+        if (length <= 0.0f || !detail::makes_dashes(dash, gap)) {
             return draw_line_thick_solid(x1, y1, x2, y2, width);
         }
 
         const float ux = dx / length;
         const float uy = dy / length;
-
-        expected<void, std::string> res{};
-        for (float s = 0.0f; s < length; s += period) {
-            const float e = std::min(s + dash, length);
-            res = draw_line_thick_solid(x1 + ux * s, y1 + uy * s, x1 + ux * e, y1 + uy * e, width);
-            if (!res) {
-                return res;
-            }
-        }
-        return res;
+        return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+            return draw_line_thick_solid(x1 + ux * s, y1 + uy * s, x1 + ux * e, y1 + uy * e, width);
+        });
     } else if (style_.type == line_style_type::dotted) {
         const float dx = x2 - x1;
         const float dy = y2 - y1;
         const float length = std::sqrt(dx * dx + dy * dy);
         const float spacing = style_.spacing;
 
-        if (length <= 0.0f || spacing <= 0.0f) {
-            return fill_circle(static_cast<int>(std::round(x1)), static_cast<int>(std::round(y1)), std::max(1, static_cast<int>(std::round(width / 2.0f))));
+        if (!detail::makes_dots(spacing)) {
+            return draw_line_thick_solid(x1, y1, x2, y2, width);
+        }
+        const int r = std::max(1, static_cast<int>(std::round(width / 2.0f)));
+        if (length <= 0.0f) {
+            return fill_circle(static_cast<int>(std::round(x1)), static_cast<int>(std::round(y1)), r);
         }
 
         const float ux = dx / length;
         const float uy = dy / length;
-
-        expected<void, std::string> res{};
-        for (float s = 0.0f; s <= length; s += spacing) {
-            int r = std::max(1, static_cast<int>(std::round(width / 2.0f)));
-            res = fill_circle(static_cast<int>(std::round(x1 + ux * s)), static_cast<int>(std::round(y1 + uy * s)), r);
-            if (!res) {
-                return res;
-            }
-        }
-        return res;
+        return detail::for_each_dot(length, spacing, [&](float s) {
+            return fill_circle(static_cast<int>(std::round(x1 + ux * s)), static_cast<int>(std::round(y1 + uy * s)), r);
+        });
     }
     
     return draw_line_thick_solid(x1, y1, x2, y2, width);
@@ -429,24 +419,16 @@ expected<void, std::string> renderer::draw_line_dashed(float x1, float y1, float
     const float dx = x2 - x1;
     const float dy = y2 - y1;
     const float length = std::sqrt(dx * dx + dy * dy);
-    const float period = dash + gap;
 
-    if (length <= 0.0f || period <= 0.0f) {
+    if (length <= 0.0f || !detail::makes_dashes(dash, gap)) {
         return draw_line_solid(x1, y1, x2, y2);
     }
 
     const float ux = dx / length;
     const float uy = dy / length;
-
-    expected<void, std::string> res{};
-    for (float s = 0.0f; s < length; s += period) {
-        const float e = std::min(s + dash, length);
-        res = draw_line_solid(x1 + ux * s, y1 + uy * s, x1 + ux * e, y1 + uy * e);
-        if (!res) {
-            return res;
-        }
-    }
-    return res;
+    return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+        return draw_line_solid(x1 + ux * s, y1 + uy * s, x1 + ux * e, y1 + uy * e);
+    });
 }
 
 expected<void, std::string> renderer::draw_line_dotted(float x1, float y1, float x2, float y2, float spacing) {
@@ -458,21 +440,18 @@ expected<void, std::string> renderer::draw_line_dotted(float x1, float y1, float
     const float dy = y2 - y1;
     const float length = std::sqrt(dx * dx + dy * dy);
 
-    if (length <= 0.0f || spacing <= 0.0f) {
+    if (!detail::makes_dots(spacing)) {
+        return draw_line_solid(x1, y1, x2, y2);
+    }
+    if (length <= 0.0f) {
         return draw_point(x1, y1);
     }
 
     const float ux = dx / length;
     const float uy = dy / length;
-
-    expected<void, std::string> res{};
-    for (float s = 0.0f; s <= length; s += spacing) {
-        res = draw_point(x1 + ux * s, y1 + uy * s);
-        if (!res) {
-            return res;
-        }
-    }
-    return res;
+    return detail::for_each_dot(length, spacing, [&](float s) {
+        return draw_point(x1 + ux * s, y1 + uy * s);
+    });
 }
 
 expected<void, std::string> renderer::draw_arrow(float x1, float y1, float x2, float y2, float head_size, float head_angle, float thickness) {
