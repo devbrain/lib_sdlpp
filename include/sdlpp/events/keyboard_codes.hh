@@ -340,10 +340,55 @@ namespace sdlpp {
     }
 
     /**
+     * @brief True if @p code stands for a character: a printable Unicode code point, as SDL gives
+     *        the keys that type one ('a', '1', ' ', 'é'). False for the keys named by their
+     *        scancode (F1, Home, the keypad, modifiers: SDLK_SCANCODE_MASK), for SDL's extended
+     *        keys, which map to no scancode or code point (Left Tab, Compose, Meta, Hyper:
+     *        SDLK_EXTENDED_MASK), for the control characters (Backspace, Tab, Return, Escape,
+     *        Delete, the C1 controls), and for what is no code point (surrogates, above
+     *        U+10FFFF).
+     */
+    [[nodiscard]] constexpr bool is_character_key(keycode code) noexcept {
+        if ((code & (SDLK_SCANCODE_MASK | SDLK_EXTENDED_MASK)) != 0) {
+            return false;
+        }
+        const bool control = code < 0x20 || code == 0x7F || (code >= 0x80 && code < 0xA0);
+        const bool surrogate = code >= 0xD800 && code <= 0xDFFF;
+        return !control && !surrogate && code <= 0x10FFFF;
+    }
+
+    /**
+     * @brief True if @p code is a key of the numeric keypad, as SDL's scancodes name them: the
+     *        common block (KP_DIVIDE to KP_PERIOD, with Enter), KP_EQUALS, KP_COMMA,
+     *        KP_EQUALSAS400, KP_00 and KP_000, and the extended block (KP_LEFTPAREN to
+     *        KP_HEXADECIMAL). The separators and currency units SDL numbers between KP_000 and
+     *        KP_LEFTPAREN are not keypad keys.
+     */
+    [[nodiscard]] constexpr bool is_keypad_key(scancode code) noexcept {
+        const int c = static_cast <int>(code);
+        return (c >= SDL_SCANCODE_KP_DIVIDE && c <= SDL_SCANCODE_KP_PERIOD) || c == SDL_SCANCODE_KP_EQUALS ||
+               c == SDL_SCANCODE_KP_COMMA || c == SDL_SCANCODE_KP_EQUALSAS400 || c == SDL_SCANCODE_KP_00 ||
+               c == SDL_SCANCODE_KP_000 || (c >= SDL_SCANCODE_KP_LEFTPAREN && c <= SDL_SCANCODE_KP_HEXADECIMAL);
+    }
+
+    /**
      * @brief Convert scancode to keycode
      */
     [[nodiscard]] inline keycode scancode_to_keycode(scancode code) noexcept {
         return SDL_GetKeyFromScancode(static_cast <SDL_Scancode>(code), SDL_KMOD_NONE, false);
+    }
+
+    /**
+     * @brief Convert scancode to keycode, as SDL_GetKeyFromScancode does
+     * @param code The scancode
+     * @param modstate The modifiers the keyboard layout applies (Shift, AltGr, Caps Lock)
+     * @param key_event True for the keycode SDL puts in key events: SDL_HINT_KEYCODE_OPTIONS applies (by default
+     * a layout without Latin letters reports QWERTY's), and of @p modstate only Num Lock counts, for the
+     * hide_numpad option
+     */
+    [[nodiscard]] inline keycode scancode_to_keycode(scancode code, keymod modstate, bool key_event) noexcept {
+        return SDL_GetKeyFromScancode(static_cast <SDL_Scancode>(code), static_cast <SDL_Keymod>(modstate),
+                                      key_event);
     }
 
     /**

@@ -2,6 +2,7 @@
 #include <sdlpp/events/events.hh>
 #include <sdlpp/core/core.hh>
 #include <cstring>
+#include <string_view>
 
 TEST_SUITE("events") {
     TEST_CASE("event_type_enum") {
@@ -30,6 +31,80 @@ TEST_SUITE("events") {
         CHECK(!sdlpp::has_keymod(mod, sdlpp::keymod::alt));
     }
     
+    TEST_CASE("scancode_to_keycode: by the layout's modifiers, or as key events report it") {
+        CHECK(sdlpp::scancode_to_keycode(sdlpp::scancode::a) == SDLK_A);
+        CHECK(sdlpp::scancode_to_keycode(sdlpp::scancode::a, sdlpp::keymod::shift, false) ==
+              SDL_GetKeyFromScancode(SDL_SCANCODE_A, SDL_KMOD_SHIFT, false));
+        // A key event's keycode leaves the modifiers out
+        CHECK(sdlpp::scancode_to_keycode(sdlpp::scancode::a, sdlpp::keymod::shift, true) == SDLK_A);
+        CHECK(sdlpp::scancode_to_keycode(sdlpp::scancode::c, sdlpp::keymod::none, true) == SDLK_C);
+    }
+
+    TEST_CASE("is_keypad_key: every keypad scancode SDL names") {
+        static_assert(sdlpp::is_keypad_key(sdlpp::scancode::kp_divide));
+        CHECK(sdlpp::is_keypad_key(sdlpp::scancode::kp_enter));
+        CHECK(sdlpp::is_keypad_key(sdlpp::scancode::kp_period));
+        CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_EQUALS)));
+        CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_COMMA)));
+        CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_EQUALSAS400)));
+        CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_00)));
+        CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_000)));
+        CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_LEFTPAREN)));
+        CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_HEXADECIMAL)));
+        // (SDL numbers four keys that are no keypad's between KP_000 and KP_LEFTPAREN)
+        CHECK_FALSE(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_THOUSANDSSEPARATOR)));
+        CHECK_FALSE(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_DECIMALSEPARATOR)));
+        CHECK_FALSE(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_CURRENCYUNIT)));
+        CHECK_FALSE(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_CURRENCYSUBUNIT)));
+        CHECK_FALSE(sdlpp::is_keypad_key(sdlpp::scancode::numlockclear));
+        CHECK_FALSE(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_PERIOD + 1)));
+        CHECK_FALSE(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_00 - 1)));
+        CHECK_FALSE(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(SDL_SCANCODE_KP_HEXADECIMAL + 1)));
+        CHECK_FALSE(sdlpp::is_keypad_key(sdlpp::scancode::a));
+    }
+
+    TEST_CASE("is_keypad_key: exactly the scancodes SDL names as the keypad's") {
+        for (int c = 0; c < SDL_SCANCODE_COUNT; ++c) {
+            const std::string_view name = SDL_GetScancodeName(static_cast<SDL_Scancode>(c));
+            CAPTURE(c);
+            CHECK(sdlpp::is_keypad_key(static_cast<sdlpp::scancode>(c)) == name.starts_with("Keypad"));
+        }
+    }
+
+    TEST_CASE("is_character_key: the keys that type a character") {
+        static_assert(sdlpp::is_character_key(sdlpp::keycodes::a));
+        CHECK(sdlpp::is_character_key(sdlpp::keycodes::space));
+        CHECK(sdlpp::is_character_key(sdlpp::keycodes::comma));
+        CHECK(sdlpp::is_character_key(SDLK_1));
+        CHECK(sdlpp::is_character_key(0xE9u));   // 'é' on a French layout
+        CHECK(sdlpp::is_character_key(0x4E2Du)); // a CJK character
+        CHECK_FALSE(sdlpp::is_character_key(sdlpp::keycodes::unknown));
+        CHECK_FALSE(sdlpp::is_character_key(sdlpp::keycodes::backspace));
+        CHECK_FALSE(sdlpp::is_character_key(sdlpp::keycodes::tab));
+        CHECK_FALSE(sdlpp::is_character_key(sdlpp::keycodes::return_key));
+        CHECK_FALSE(sdlpp::is_character_key(sdlpp::keycodes::escape));
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_DELETE));
+        CHECK_FALSE(sdlpp::is_character_key(0x85u)); // a C1 control code
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_F1));
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_HOME));
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_KP_1));
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_LSHIFT));
+        // SDL's extended keys: no scancode, no code point.
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_LEFT_TAB));
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_MULTI_KEY_COMPOSE));
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_LMETA));
+        CHECK_FALSE(sdlpp::is_character_key(SDLK_RHYPER));
+        // The edges of the control ranges, and what is no code point.
+        CHECK_FALSE(sdlpp::is_character_key(0x1Fu));
+        CHECK(sdlpp::is_character_key(0x7Eu));
+        CHECK_FALSE(sdlpp::is_character_key(0x9Fu));
+        CHECK(sdlpp::is_character_key(0xA0u));
+        CHECK_FALSE(sdlpp::is_character_key(0xD800u));
+        CHECK_FALSE(sdlpp::is_character_key(0xDFFFu));
+        CHECK(sdlpp::is_character_key(0x10FFFFu));
+        CHECK_FALSE(sdlpp::is_character_key(0x110000u));
+    }
+
     TEST_CASE("mouse_codes") {
         // Test mouse button enum
         CHECK(static_cast<Uint8>(sdlpp::mouse_button::left) == SDL_BUTTON_LEFT);
