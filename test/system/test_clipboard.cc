@@ -1,10 +1,88 @@
 #include <doctest/doctest.h>
 #include <sdlpp/system/clipboard.hh>
 #include <sdlpp/core/core.hh>
+#include <cstddef>
+#include <mutex>
 #include <thread>
+#include <unordered_set>
 #include <chrono>
 
 using namespace std::chrono_literals;
+
+namespace {
+    /// Counts the blocks SDL allocates while it lives and hasn't freed, through SDL's own allocator (blocks SDL had
+    /// before are left out, freed or not)
+    class sdl_allocations {
+        public:
+            sdl_allocations() {
+                REQUIRE_FALSE(s_counting); // (one at a time: another would count through the counting functions)
+                SDL_GetMemoryFunctions(&s_malloc, &s_calloc, &s_realloc, &s_free);
+                {
+                    const std::lock_guard lock(s_mutex);
+                    s_blocks.clear();
+                }
+                REQUIRE(SDL_SetMemoryFunctions(&counted_malloc, &counted_calloc, &counted_realloc, &counted_free));
+                s_counting = true;
+            }
+            ~sdl_allocations() {
+                (void) SDL_SetMemoryFunctions(s_malloc, s_calloc, s_realloc, s_free);
+                s_counting = false;
+            }
+            sdl_allocations(const sdl_allocations&) = delete;
+            sdl_allocations& operator=(const sdl_allocations&) = delete;
+
+            /// Blocks allocated since the start and not freed (a block SDL had before isn't counted, freed or not)
+            [[nodiscard]] static std::size_t live() {
+                const std::lock_guard lock(s_mutex);
+                return s_blocks.size();
+            }
+
+        private:
+            static void track(void* p) {
+                if (p) {
+                    const std::lock_guard lock(s_mutex);
+                    s_blocks.insert(p);
+                }
+            }
+            /// Forgets `p` if it was allocated while counting; true if it was
+            static bool forget(void* p) {
+                const std::lock_guard lock(s_mutex);
+                return s_blocks.erase(p) != 0;
+            }
+
+            static void* counted_malloc(size_t size) {
+                void* p = s_malloc(size);
+                track(p);
+                return p;
+            }
+            static void* counted_calloc(size_t n, size_t size) {
+                void* p = s_calloc(n, size);
+                track(p);
+                return p;
+            }
+            static void* counted_realloc(void* old, size_t size) {
+                // (a block SDL had before stays uncounted, wherever realloc moves it; a failed one keeps the block)
+                const bool counted = old == nullptr || forget(old);
+                void* p = s_realloc(old, size);
+                if (counted) {
+                    track(p != nullptr ? p : old);
+                }
+                return p;
+            }
+            static void counted_free(void* p) {
+                (void) forget(p);
+                s_free(p);
+            }
+
+            static inline SDL_malloc_func s_malloc = nullptr;
+            static inline SDL_calloc_func s_calloc = nullptr;
+            static inline SDL_realloc_func s_realloc = nullptr;
+            static inline SDL_free_func s_free = nullptr;
+            static inline bool s_counting = false;
+            static inline std::mutex s_mutex;
+            static inline std::unordered_set <void*> s_blocks;
+    };
+}
 
 TEST_SUITE("clipboard") {
     TEST_CASE("clipboard text operations") {
@@ -209,6 +287,32 @@ TEST_SUITE("clipboard") {
                     MESSAGE("Retrieved: " << text);
                 }
             }
+        }
+    }
+
+    TEST_CASE("the clipboard's queries free what SDL allocated for them, with no data too") {
+        auto init = sdlpp::init(sdlpp::init_flags::video);
+        if (!init) {
+            MESSAGE("no video driver: the clipboard is not tested");
+            return;
+        }
+        REQUIRE(sdlpp::clipboard::clear().has_value());
+        {
+            const sdl_allocations counted;
+            CHECK(sdlpp::clipboard::get_mime_types().empty()); // (SDL allocates the list of no types)
+            CHECK(sdlpp::clipboard::get_text().empty());
+            CHECK(sdlpp::clipboard::get_data("text/plain").empty());
+            CHECK(sdlpp::clipboard::get_primary_selection_text().empty());
+            CHECK(sdl_allocations::live() == 0);
+        }
+        REQUIRE(sdlpp::clipboard::set_text("some text").has_value());
+        {
+            const sdl_allocations counted;
+            const std::vector <std::string> types = sdlpp::clipboard::get_mime_types();
+            REQUIRE_FALSE(types.empty());
+            CHECK(sdlpp::clipboard::get_text() == "some text");
+            CHECK_FALSE(sdlpp::clipboard::get_data(types.front().c_str()).empty());
+            CHECK(sdl_allocations::live() == 0);
         }
     }
 }

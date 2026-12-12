@@ -12,6 +12,7 @@
 #include <sdlpp/core/sdl.hh>
 #include <sdlpp/core/error.hh>
 #include <sdlpp/detail/expected.hh>
+#include <sdlpp/detail/pointer.hh>
 
 #include <string>
 #include <vector>
@@ -78,13 +79,11 @@ namespace sdlpp {
          * @endcode
          */
         [[nodiscard]] inline std::string get_text() {
-            char* text = SDL_GetClipboardText();
+            const pointer <char, SDL_free> text(SDL_GetClipboardText()); // (freed if the copy throws)
             if (!text) {
                 return "";
             }
-            std::string result(text);
-            SDL_free(text);
-            return result;
+            return std::string(text.get());
         }
 
         /**
@@ -119,13 +118,11 @@ namespace sdlpp {
          * @return The primary selection text, or empty string if none/error
          */
         [[nodiscard]] inline std::string get_primary_selection_text() {
-            char* text = SDL_GetPrimarySelectionText();
+            const pointer <char, SDL_free> text(SDL_GetPrimarySelectionText()); // (freed if the copy throws)
             if (!text) {
                 return "";
             }
-            std::string result(text);
-            SDL_free(text);
-            return result;
+            return std::string(text.get());
         }
 
         /**
@@ -232,15 +229,13 @@ namespace sdlpp {
          */
         [[nodiscard]] inline std::vector <uint8_t> get_data(const char* mime_type) {
             size_t size = 0;
-            void* data = SDL_GetClipboardData(mime_type, &size);
+            // (freed however this returns: with no data, and if the copy throws)
+            const pointer <void, SDL_free> data(SDL_GetClipboardData(mime_type, &size));
             if (!data || size == 0) {
                 return {};
             }
-
-            std::vector <uint8_t> result(static_cast <const uint8_t*>(data),
-                                         static_cast <const uint8_t*>(data) + size);
-            SDL_free(data);
-            return result;
+            const auto* bytes = static_cast <const uint8_t*>(data.get());
+            return std::vector <uint8_t>(bytes, bytes + size);
         }
 
         /**
@@ -269,7 +264,8 @@ namespace sdlpp {
          */
         [[nodiscard]] inline std::vector <std::string> get_mime_types() {
             size_t count = 0;
-            char** types = SDL_GetClipboardMimeTypes(&count);
+            // (freed however this returns: SDL allocates the list for no types too, and a copy may throw)
+            const pointer <char*, SDL_free> types(SDL_GetClipboardMimeTypes(&count));
             if (!types || count == 0) {
                 return {};
             }
@@ -278,12 +274,10 @@ namespace sdlpp {
             result.reserve(count);
 
             for (size_t i = 0; i < count; ++i) {
-                if (types[i]) {
-                    result.emplace_back(types[i]);
+                if (types.get()[i]) {
+                    result.emplace_back(types.get()[i]);
                 }
             }
-
-            SDL_free(types);
             return result;
         }
 
