@@ -19,6 +19,34 @@ namespace {
                 return {"input probe", 64, 64, sdlpp::window_flags::none, 60};
             }
     };
+
+    // Records what game_application::on_sdl_shutdown() leaves, seen just before SDL quits.
+    class quit_probe final : public sdlpp::game_application {
+        public:
+            using sdlpp::game_application::get_renderer;
+            using sdlpp::game_application::get_window;
+
+            struct observed {
+                int called = 0;
+                bool sdl_up = false;
+                bool released = false;
+                bool window_destroyed = false;
+            } seen;
+
+        protected:
+            sdlpp::window_config get_window_config() override {
+                return {"quit probe", 64, 64, sdlpp::window_flags::none, 60};
+            }
+
+            void on_sdl_shutdown() noexcept override {
+                SDL_Window* const window = get_window().get();
+                sdlpp::game_application::on_sdl_shutdown();
+                ++seen.called;
+                seen.sdl_up = SDL_WasInit(SDL_INIT_VIDEO) != 0;
+                seen.released = !get_window() && !get_renderer();
+                seen.window_destroyed = window != nullptr && SDL_GetWindowID(window) == 0;
+            }
+    };
 }
 
 TEST_SUITE("game_application") {
@@ -39,6 +67,32 @@ TEST_SUITE("game_application") {
         CHECK(SDL_WasInit(SDL_INIT_EVENTS) == SDL_INIT_EVENTS);
         app.shutdown_sdl_();
         CHECK_FALSE(app.init_subsystem(sdlpp::init_flags::events));
+    }
+
+    TEST_CASE("shutting SDL down releases the renderer and the window first; the object starts again") {
+        quit_probe app;
+        sdlpp::abstract_application& base = app;   // as the entry point drives it
+        for (int start = 0; start < 2; ++start) {
+            CAPTURE(start);
+            app.seen = {};
+            base.init_sdl_();
+            base.on_init(0, nullptr);
+            REQUIRE(app.get_window());
+            REQUIRE(app.get_renderer());
+            SDL_Window* const window = app.get_window().get();
+            base.on_quit();
+            CHECK(app.get_window());               // on_quit() still has both
+            CHECK(app.get_renderer());
+            CHECK(SDL_GetWindowID(window) != 0);
+            base.shutdown_sdl_();
+            CHECK(app.seen.called == 1);
+            CHECK(app.seen.sdl_up);
+            CHECK(app.seen.released);
+            CHECK(app.seen.window_destroyed);      // while SDL was still up
+            CHECK(SDL_WasInit(0) == 0);
+        }
+        base.shutdown_sdl_();                      // SDL is down: no second call
+        CHECK(app.seen.called == 1);
     }
 
     TEST_CASE("input accessors are available before input") {

@@ -121,6 +121,16 @@ namespace sdlpp {
         virtual std::optional<surface> get_window_icon();
 
         /**
+         * @brief Releases the renderer, then the window, just before SDL quits
+         *
+         * Without it the wrappers would keep the pointers SDL_Quit() destroys: a second start
+         * of the same object would destroy its new window through the old one's, wherever SDL
+         * put the new one at the old address. on_quit() still has both.
+         * @note A subclass that overrides this releases what it holds first, then calls it.
+         */
+        void on_sdl_shutdown() noexcept override;
+
+        /**
          * @brief Called first with command line arguments
          * @param argc Argument count
          * @param argv Argument values

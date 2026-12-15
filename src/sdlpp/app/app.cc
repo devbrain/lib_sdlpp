@@ -72,5 +72,13 @@ namespace sdlpp {
 
     void abstract_application::init_sdl_() { sdl_init_.emplace(init_flags_); }
 
-    void abstract_application::shutdown_sdl_() noexcept { sdl_init_.reset(); }
+    void abstract_application::shutdown_sdl_() noexcept {
+        if (!sdl_init_) {
+            return;
+        }
+        on_sdl_shutdown();
+        sdl_init_.reset();
+    }
+
+    void abstract_application::on_sdl_shutdown() noexcept {}
 }

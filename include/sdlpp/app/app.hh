@@ -177,8 +177,20 @@ namespace sdlpp {
         /// @internal Initialize SDL (called by entry_point)
         void init_sdl_();
 
-        /// @internal Shutdown SDL (called by entry_point)
+        /// @internal Shutdown SDL (called by entry_point): on_sdl_shutdown(), then SDL quits.
+        /// Does nothing if SDL is not up.
         void shutdown_sdl_() noexcept;
+
+    protected:
+        /**
+         * @brief Called just before SDL shuts down, after on_quit()
+         *
+         * Release here what SDL destroys when it quits (windows, renderers), so no wrapper
+         * outlives SDL holding a pointer it would destroy again later. Not called when SDL
+         * goes down because the object is destroyed: its members are gone by then.
+         * @note Must not throw
+         */
+        virtual void on_sdl_shutdown() noexcept;
 
     private:
         init_flags init_flags_;

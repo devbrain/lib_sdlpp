@@ -38,6 +38,11 @@ namespace sdlpp {
 
     std::optional<surface> game_application::get_window_icon() { return std::nullopt; }
 
+    void game_application::on_sdl_shutdown() noexcept {
+        renderer_ = renderer{};
+        window_ = window{};
+    }
+
     void game_application::on_config([[maybe_unused]] int argc, [[maybe_unused]] char* argv[]) {}
 
     void game_application::on_ready() {}
