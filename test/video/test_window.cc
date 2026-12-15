@@ -309,11 +309,17 @@ TEST_SUITE("window") {
         }
         
         SUBCASE("resizable") {
+            // SDL 3.4.22 and later report a video driver that cannot change it (dummy).
             auto result = w.set_resizable(true);
-            CHECK(result.has_value());
-            
-            result = w.set_resizable(false);
-            CHECK(result.has_value());
+            if (!result) {
+                MESSAGE("Platform doesn't support changing resizability: " << result.error());
+            } else {
+                CHECK((w.get_flags() & sdlpp::window_flags::resizable) != sdlpp::window_flags::none);
+
+                result = w.set_resizable(false);
+                CHECK(result.has_value());
+                CHECK((w.get_flags() & sdlpp::window_flags::resizable) == sdlpp::window_flags::none);
+            }
         }
     }
     
