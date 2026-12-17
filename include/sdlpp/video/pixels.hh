@@ -96,6 +96,18 @@ namespace sdlpp {
     }
 
     /**
+     * @brief Bits per pixel of @p fmt, as SDL_BITSPERPIXEL reports it.
+     *
+     * Unlike bytes_per_pixel(), the formats below 8 bits per pixel report their size: 1 for
+     * INDEX1LSB / INDEX1MSB, 4 for INDEX4LSB / INDEX4MSB. A row of @c w pixels takes
+     * (w * bits_per_pixel + 7) / 8 bytes. FourCC (YUV) formats, which are not rows of whole
+     * pixels, and @c unknown report 0.
+     */
+    [[nodiscard]] constexpr int bits_per_pixel(pixel_format_enum fmt) noexcept {
+        return SDL_BITSPERPIXEL(static_cast <SDL_PixelFormat>(fmt));
+    }
+
+    /**
      * @brief Wrapper for SDL pixel format operations
      * 
      * This struct provides RAII management and convenient methods for working

@@ -104,4 +104,20 @@ TEST_SUITE("pixels") {
         CHECK(bytes_per_pixel(pixel_format_enum::INDEX1LSB) == 0);
         static_assert(bytes_per_pixel(pixel_format_enum::ARGB8888) == 4);
     }
+
+    TEST_CASE("bits_per_pixel follows SDL_BITSPERPIXEL, the small indexed formats included") {
+        CHECK(bits_per_pixel(pixel_format_enum::INDEX1LSB) == 1);
+        CHECK(bits_per_pixel(pixel_format_enum::INDEX1MSB) == 1);
+        CHECK(bits_per_pixel(pixel_format_enum::INDEX4LSB) == 4);
+        CHECK(bits_per_pixel(pixel_format_enum::INDEX4MSB) == 4);
+        CHECK(bits_per_pixel(pixel_format_enum::INDEX8) == 8);
+        CHECK(bits_per_pixel(pixel_format_enum::RGB565) == 16);
+        CHECK(bits_per_pixel(pixel_format_enum::RGB24) == 24);
+        CHECK(bits_per_pixel(pixel_format_enum::RGBA8888) == 32);
+        CHECK(bits_per_pixel(pixel_format_enum::unknown) == 0);
+        // FourCC formats are not rows of whole pixels: 0, as SDL reports.
+        CHECK(bits_per_pixel(static_cast <pixel_format_enum>(SDL_PIXELFORMAT_YUY2)) == 0);
+        CHECK(bits_per_pixel(static_cast <pixel_format_enum>(SDL_PIXELFORMAT_NV12)) == 0);
+        static_assert(bits_per_pixel(pixel_format_enum::ARGB8888) == 32);
+    }
 }
