@@ -96,12 +96,15 @@ namespace sdlpp {
     }
 
     /**
-     * @brief Bits per pixel of @p fmt, as SDL_BITSPERPIXEL reports it.
+     * @brief Bits per pixel of @p fmt, as SDL_BITSPERPIXEL reports it: the bits of colour, not
+     *        of storage.
      *
-     * Unlike bytes_per_pixel(), the formats below 8 bits per pixel report their size: 1 for
-     * INDEX1LSB / INDEX1MSB, 4 for INDEX4LSB / INDEX4MSB. A row of @c w pixels takes
-     * (w * bits_per_pixel + 7) / 8 bytes. FourCC (YUV) formats, which are not rows of whole
-     * pixels, and @c unknown report 0.
+     * A padded format reports fewer bits than its pixel takes: RGB888 (XRGB8888) reports 24 and
+     * takes 4 bytes, RGB555 reports 15 and takes 2; bytes_per_pixel() gives the storage. The
+     * formats below 8 bits per pixel, which bytes_per_pixel() reports as 0, report their size:
+     * 1 for INDEX1LSB / INDEX1MSB, 4 for INDEX4LSB / INDEX4MSB, so a row of @c w of their pixels
+     * takes (w * bits_per_pixel + 7) / 8 bytes. FourCC (YUV) formats, which are not rows of
+     * whole pixels, and @c unknown report 0.
      */
     [[nodiscard]] constexpr int bits_per_pixel(pixel_format_enum fmt) noexcept {
         return SDL_BITSPERPIXEL(static_cast <SDL_PixelFormat>(fmt));

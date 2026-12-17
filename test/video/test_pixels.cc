@@ -115,6 +115,11 @@ TEST_SUITE("pixels") {
         CHECK(bits_per_pixel(pixel_format_enum::RGB24) == 24);
         CHECK(bits_per_pixel(pixel_format_enum::RGBA8888) == 32);
         CHECK(bits_per_pixel(pixel_format_enum::unknown) == 0);
+        // Colour bits, not storage: padded formats take more than they report.
+        CHECK(bits_per_pixel(pixel_format_enum::RGB888) == 24);
+        CHECK(bytes_per_pixel(pixel_format_enum::RGB888) == 4);
+        CHECK(bits_per_pixel(pixel_format_enum::RGB555) == 15);
+        CHECK(bytes_per_pixel(pixel_format_enum::RGB555) == 2);
         // FourCC formats are not rows of whole pixels: 0, as SDL reports.
         CHECK(bits_per_pixel(static_cast <pixel_format_enum>(SDL_PIXELFORMAT_YUY2)) == 0);
         CHECK(bits_per_pixel(static_cast <pixel_format_enum>(SDL_PIXELFORMAT_NV12)) == 0);
