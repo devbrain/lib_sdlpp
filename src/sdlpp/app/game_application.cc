@@ -258,13 +258,14 @@ namespace sdlpp {
         }
         renderer_ = std::move(renderer_result.value());
 
-        // Initialize timing
+        // Let user do post-init
+        on_ready();
+
+        // Initialize timing after it: the first frame's delta is the time since startup ended,
+        // not the startup itself (a game loading its assets in on_ready(), say).
         last_frame_time_ = clock::now();
         fps_update_time_ = last_frame_time_;
         frame_count_ = 0;
-
-        // Let user do post-init
-        on_ready();
     }
 
     void game_application::on_iterate() {

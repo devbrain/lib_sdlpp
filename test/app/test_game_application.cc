@@ -2,6 +2,9 @@
 
 #include <sdlpp/app/game_application.hh>
 
+#include <chrono>
+#include <thread>
+
 namespace {
     class input_probe final : public sdlpp::game_application {
         public:
@@ -45,6 +48,27 @@ namespace {
                 seen.sdl_up = SDL_WasInit(SDL_INIT_VIDEO) != 0;
                 seen.released = !get_window() && !get_renderer();
                 seen.window_destroyed = window != nullptr && SDL_GetWindowID(window) == 0;
+            }
+    };
+
+    // A startup that takes a while, as a game loading its assets in on_ready() does.
+    class slow_start_probe final : public sdlpp::game_application {
+        public:
+            float first_delta = -1.0f;
+
+        protected:
+            sdlpp::window_config get_window_config() override {
+                return {"slow start probe", 64, 64, sdlpp::window_flags::none, 0};
+            }
+
+            void on_ready() override {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            }
+
+            void on_update(float delta_time) override {
+                if (first_delta < 0.0f) {
+                    first_delta = delta_time;
+                }
             }
     };
 }
@@ -93,6 +117,18 @@ TEST_SUITE("game_application") {
         }
         base.shutdown_sdl_();                      // SDL is down: no second call
         CHECK(app.seen.called == 1);
+    }
+
+    TEST_CASE("the first frame's delta does not count the time on_ready() took") {
+        slow_start_probe app;
+        sdlpp::abstract_application& base = app;   // as the entry point drives it
+        base.init_sdl_();
+        base.on_init(0, nullptr);
+        base.on_iterate();
+        base.on_quit();
+        base.shutdown_sdl_();
+        REQUIRE(app.first_delta >= 0.0f);
+        CHECK(app.first_delta < 0.25f);
     }
 
     TEST_CASE("input accessors are available before input") {
