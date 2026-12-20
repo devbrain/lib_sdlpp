@@ -83,6 +83,32 @@ namespace sdlpp::detail {
     }
 
     /**
+     * @brief Calls @p fn(from, to) for each dash of a one-pixel line, with the distances of the
+     *        first and the last pixel it lights from the line's first pixel, until @p fn returns
+     *        a failure.
+     *
+     * The line's end pixels are @p length apart, centre to centre. Its pattern is laid from the
+     * outer edge of its first pixel to the outer edge of its last, @p length + 1 pixels, as
+     * for_each_dash() lays one, and a dash lights from where it starts to a pixel short of
+     * where it ends: a dash of n pixels lights n along a row or a column, and a gap of n
+     * leaves n dark. A dash under a pixel long lights none.
+     * @pre makes_dashes(@p dash, @p gap)
+     * @return The last result of @p fn; success when there was no dash.
+     */
+    template<typename F>
+    auto for_each_pixel_dash(float length, float dash, float gap, float offset, F&& fn)
+        -> std::invoke_result_t<F&, float, float> {
+        using result = std::invoke_result_t<F&, float, float>;
+        return for_each_dash(length + 1.0f, dash, gap, offset, [&](float from, float to) -> result {
+            const float last = to - 1.0f;
+            if (last < from) {
+                return result{};
+            }
+            return fn(from, last);
+        });
+    }
+
+    /**
      * @brief Calls @p fn(at) for each dot along a line @p length pixels long, both ends
      *        included, at its distance from the start, until @p fn returns a failure. The line
      *        starts @p offset pixels into the pattern, so the first dot is @p spacing minus

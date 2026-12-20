@@ -524,7 +524,10 @@ public:
     }
 
     /**
-     * @brief Draw a dashed line
+     * @brief Draw a dashed line: dashes of @p dash pixels and gaps of @p gap, laid
+     *        from the outer edge of its first pixel to the outer edge of its last,
+     *        so along a row or a column a dash lights @p dash pixels and a gap leaves
+     *        @p gap dark. A dash under a pixel long lights none.
      * @param start Starting point
      * @param end Ending point
      * @param dash Length of solid dash in pixels
@@ -555,7 +558,7 @@ public:
 
         const float ux = dx / length;
         const float uy = dy / length;
-        return detail::for_each_dash(length, dash, gap, offset, [&](float s, float e) {
+        return detail::for_each_pixel_dash(length, dash, gap, offset, [&](float s, float e) {
             return draw_line_solid(euler::point2f{x1 + ux * s, y1 + uy * s}, euler::point2f{x1 + ux * e, y1 + uy * e});
         });
     }

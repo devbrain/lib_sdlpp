@@ -1830,7 +1830,10 @@ namespace sdlpp {
             }
 
             /**
-             * @brief Draw a dashed line
+             * @brief Draw a dashed line: dashes of @p dash pixels and gaps of @p gap, laid
+             *        from the outer edge of its first pixel to the outer edge of its last,
+             *        so along a row or a column a dash lights @p dash pixels and a gap leaves
+             *        @p gap dark. A dash under a pixel long lights none.
              * @param x1 Starting X coordinate
              * @param y1 Starting Y coordinate
              * @param x2 Ending X coordinate
@@ -1845,7 +1848,10 @@ namespace sdlpp {
                                                                       float offset = 0.0f);
 
             /**
-             * @brief Draw a dashed line
+             * @brief Draw a dashed line: dashes of @p dash pixels and gaps of @p gap, laid
+             *        from the outer edge of its first pixel to the outer edge of its last,
+             *        so along a row or a column a dash lights @p dash pixels and a gap leaves
+             *        @p gap dark. A dash under a pixel long lights none.
              * @param start Starting point
              * @param end Ending point
              * @param dash Length of solid dash in pixels

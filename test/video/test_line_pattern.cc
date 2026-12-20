@@ -43,6 +43,15 @@ namespace {
         return pixels[static_cast<std::size_t>(y * width + x)];
     }
 
+    // Row @p y of @p pixels: '#' lit, '.' not.
+    [[nodiscard]] std::string row(const lit_pixels& pixels, int y) {
+        std::string out;
+        for (int x = 0; x < width; ++x) {
+            out += at(pixels, x, y) ? '#' : '.';
+        }
+        return out;
+    }
+
     // What @p draw leaves lit, in white on black, through a software renderer.
     [[nodiscard]] lit_pixels by_renderer(const std::function<void(renderer&)>& draw) {
         auto surf = surface::create_rgb(width, height, pixel_format_enum::RGBA8888);
@@ -191,6 +200,60 @@ TEST_SUITE("line pattern") {
             REQUIRE(r.set_line_style(line_style::dotted(4.0f, 1.0f)));
             REQUIRE(r.draw_line(a, b));
         }));
+    }
+
+    TEST_CASE("a one-pixel line lights dash pixels and leaves gap pixels dark, end to end") {
+        using dashes_t = std::vector<std::pair<float, float>>;
+        const auto pixel_dashes_of = [](float length, float dash, float gap, float offset) {
+            dashes_t out;
+            (void) detail::for_each_pixel_dash(length, dash, gap, offset, [&](float from, float to) {
+                out.emplace_back(from, to);
+                return expected<void, std::string>{};
+            });
+            return out;
+        };
+        // Pixels 0..22: the pattern over 23 of them, the last dash cut at the last pixel.
+        CHECK(pixel_dashes_of(22.0f, 3.0f, 2.0f, 0.0f)
+              == dashes_t{{0.0f, 2.0f}, {5.0f, 7.0f}, {10.0f, 12.0f}, {15.0f, 17.0f}, {20.0f, 22.0f}});
+        // 2 into dashes of 4 every 8: what is left of the first, then whole ones.
+        CHECK(pixel_dashes_of(16.0f, 4.0f, 4.0f, 2.0f) == dashes_t{{0.0f, 1.0f}, {6.0f, 9.0f}, {14.0f, 16.0f}});
+        // A dash under a pixel lights none; one cut to a pixel at the end lights that one.
+        CHECK(pixel_dashes_of(6.0f, 0.5f, 1.5f, 0.0f).empty());
+        CHECK(pixel_dashes_of(5.0f, 3.0f, 2.0f, 0.0f) == dashes_t{{0.0f, 2.0f}, {5.0f, 5.0f}});
+
+        const std::string dashes_3_2 = "###..###..###..###..###.................";
+        const std::string dashes_4_4_from_2 = "##....####....####......................";
+        const auto dashed = [](const line_style& style) {
+            return [style](renderer& r) {
+                REQUIRE(r.set_line_style(style));
+                REQUIRE(r.draw_line(0.0f, 1.0f, 22.0f, 1.0f));
+            };
+        };
+        CHECK(row(by_renderer(dashed(line_style::dashed(3.0f, 2.0f))), 1) == dashes_3_2);
+        CHECK(row(by_renderer([](renderer& r) { REQUIRE(r.draw_line_dashed(0.0f, 1.0f, 22.0f, 1.0f, 3.0f, 2.0f)); }), 1)
+              == dashes_3_2);
+        CHECK(row(by_renderer([](renderer& r) {
+                  REQUIRE(r.draw_line_dashed(0.0f, 1.0f, 17.0f, 1.0f, 4.0f, 4.0f, 2.0f));
+              }), 1) == dashes_4_4_from_2);
+        // Down a column, too.
+        const lit_pixels column = by_renderer([](renderer& r) { REQUIRE(r.draw_line_dashed(3.0f, 0.0f, 3.0f, 7.0f, 2.0f, 1.0f)); });
+        std::string down;
+        for (int y = 0; y < height; ++y) {
+            down += at(column, 3, y) ? '#' : '.';
+        }
+        CHECK(down == "##.##.##");
+
+        const point_i a{0, 1};
+        const point_i b{22, 1};
+        CHECK(row(by_surface_renderer([&](surface_renderer& r) {
+                  REQUIRE(r.set_line_style(line_style::dashed(3.0f, 2.0f)));
+                  REQUIRE(r.draw_line(a, b));
+              }), 1) == dashes_3_2);
+        CHECK(row(by_surface_renderer([&](surface_renderer& r) { REQUIRE(r.draw_line_dashed(a, b, 3.0f, 2.0f)); }), 1)
+              == dashes_3_2);
+        CHECK(row(by_surface_renderer([&](surface_renderer& r) {
+                  REQUIRE(r.draw_line_dashed(a, point_i{17, 1}, 4.0f, 4.0f, 2.0f));
+              }), 1) == dashes_4_4_from_2);
     }
 
     TEST_CASE("a style's offset moves the dashes of thick lines") {
