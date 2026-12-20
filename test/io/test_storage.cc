@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -460,6 +461,83 @@ TEST_SUITE("storage") {
             REQUIRE(named->is_ready());
             CHECK(named->is_file("view_probe.txt"));
             CHECK(named->remove_path("view_probe.txt"));
+        }
+    }
+
+    TEST_CASE("custom storage opens, reads through its interface, and reports its close") {
+        auto init = sdlpp::init(init_flags::none);
+        REQUIRE(init);
+
+        struct backing {
+            bool ready = false;
+            bool commit_ok = true;
+            int closes = 0;
+        };
+        storage_interface iface;
+        iface.ready = [](void* userdata) -> bool {
+            return static_cast <backing*>(userdata)->ready;
+        };
+        iface.info = [](void*, const char* path, SDL_PathInfo* info) -> bool {
+            if (std::string_view(path) != "save.txt") {
+                return SDL_SetError("no such file");
+            }
+            *info = SDL_PathInfo{};
+            info->type = SDL_PATHTYPE_FILE;
+            info->size = 4;
+            return true;
+        };
+        // (no doctest assertion inside: these run inside SDL's C code, which an exception may not cross)
+        iface.read_file = [](void*, const char*, void* destination, std::uint64_t length) -> bool {
+            if (length != 4) {
+                return SDL_SetError("unexpected length");
+            }
+            std::memcpy(destination, "save", 4);
+            return true;
+        };
+        iface.close = [](void* userdata) -> bool {
+            auto* b = static_cast <backing*>(userdata);
+            ++b->closes;
+            return b->commit_ok || SDL_SetError("commit failed");
+        };
+
+        SUBCASE("open, ready, read, close") {
+            backing b;
+            auto opened = storage::open_custom(iface, &b);
+            REQUIRE(opened.has_value());
+            CHECK_FALSE(opened->is_ready());
+            b.ready = true;
+            CHECK(opened->is_ready());
+            auto bytes = opened->read_file("save.txt");
+            REQUIRE(bytes.has_value());
+            CHECK(std::string(bytes->begin(), bytes->end()) == "save");
+
+            CHECK(opened->close().has_value());
+            CHECK(b.closes == 1);
+            CHECK_FALSE(*opened);
+            auto again = opened->close();
+            REQUIRE_FALSE(again.has_value());
+            CHECK(again.error() == "Storage not initialized");
+            CHECK(b.closes == 1);
+        }
+
+        SUBCASE("a failed commit is reported by close()") {
+            backing b;
+            b.commit_ok = false;
+            auto opened = storage::open_custom(iface, &b);
+            REQUIRE(opened.has_value());
+            auto closed = opened->close();
+            REQUIRE_FALSE(closed.has_value());
+            CHECK(closed.error() == "commit failed");
+            CHECK(b.closes == 1);
+        }
+
+        SUBCASE("the destructor closes once") {
+            backing b;
+            {
+                auto opened = storage::open_custom(iface, &b);
+                REQUIRE(opened.has_value());
+            }
+            CHECK(b.closes == 1);
         }
     }
 

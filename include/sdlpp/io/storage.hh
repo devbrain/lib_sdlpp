@@ -80,8 +80,9 @@ namespace sdlpp {
         space_remaining_fn space_remaining = nullptr;
 
         [[nodiscard]] SDL_StorageInterface to_sdl() const noexcept {
+            // SDL refuses an interface whose version is not its size (SDL_INIT_INTERFACE)
             return SDL_StorageInterface{
-                .version = 1,
+                .version = static_cast <Uint32>(sizeof(SDL_StorageInterface)),
                 .close = close,
                 .ready = ready,
                 .enumerate = enumerate,
@@ -198,6 +199,22 @@ namespace sdlpp {
              */
             [[nodiscard]] std::uint64_t get_space_remaining() const noexcept {
                 return ptr_ ? SDL_GetStorageSpaceRemaining(ptr_.get()) : 0;
+            }
+
+            /**
+             * @brief Close the storage now (SDL_CloseStorage): SDL commits what was written, and
+             *        a failure to commit is reported here, where the destructor would drop it.
+             * @return An error when the storage was not open or SDL reports one; the storage is
+             *         closed either way.
+             */
+            [[nodiscard]] expected <void, std::string> close() noexcept {
+                if (!ptr_) {
+                    return make_unexpectedf("Storage not initialized");
+                }
+                if (!SDL_CloseStorage(ptr_.release())) {
+                    return make_unexpectedf(get_error());
+                }
+                return {};
             }
 
             /**
