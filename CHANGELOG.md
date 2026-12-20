@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+#### Line pattern offset
+- Added `line_style::offset`: how far into its dash or dot pattern a line starts, in pixels,
+  taken modulo the period (negative too; not finite counts as 0). Raising it moves the dashes
+  toward the line's start: marching ants. `line_style::dashed()` and `dotted()`, and
+  `draw_line_dashed()` / `draw_line_dotted()` on `renderer` and `surface_renderer`, take it as
+  a last argument, 0 by default.
+
 #### Typed coordinate spaces
 - Added `utility/coordinate_spaces.hh`: coordinates tagged with their space (`display`,
   `window`, `render`, `output`, `texel`, `normalized`, or a library's own) and kind (`pos`,

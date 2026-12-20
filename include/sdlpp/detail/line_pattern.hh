@@ -34,23 +34,47 @@ namespace sdlpp::detail {
     }
 
     /**
+     * @brief Where in its pattern a line starts: @p offset wrapped into [0, @p period). An
+     *        offset that is not finite counts as 0.
+     * @pre @p period is finite and at least one pixel.
+     */
+    [[nodiscard]] inline double pattern_phase(float offset, double period) noexcept {
+        if (!std::isfinite(offset)) {
+            return 0.0;
+        }
+        double phase = std::fmod(static_cast<double>(offset), period);
+        if (phase < 0.0) {
+            phase += period;
+        }
+        return phase < period ? phase : 0.0;   // -tiny + period rounds to period
+    }
+
+    /**
      * @brief Calls @p fn(from, to) for each dash along a line @p length pixels long, distances
-     *        from its start, until @p fn returns a failure.
+     *        from its start, until @p fn returns a failure. The line starts @p offset pixels
+     *        into the pattern, so its first dash may be cut short, or the line start in a gap.
      * @pre makes_dashes(@p dash, @p gap)
      * @return The last result of @p fn; success when there was no dash.
      */
     template<typename F>
-    auto for_each_dash(float length, float dash, float gap, F&& fn) -> std::invoke_result_t<F&, float, float> {
+    auto for_each_dash(float length, float dash, float gap, float offset, F&& fn)
+        -> std::invoke_result_t<F&, float, float> {
         std::invoke_result_t<F&, float, float> res{};
         const double total = static_cast<double>(length);
         const double period = static_cast<double>(dash) + static_cast<double>(gap);
+        // Where the dash the line starts in, or the one before the gap it starts in, begins.
+        const double first = -pattern_phase(offset, period);
         for (std::uint64_t k = 0;; ++k) {
-            const double from = period * static_cast<double>(k);
+            const double from = first + period * static_cast<double>(k);
             if (!(from < total)) {
                 break;
             }
+            const double start = std::max(from, 0.0);
             const double to = std::min(from + static_cast<double>(dash), total);
-            res = fn(static_cast<float>(from), static_cast<float>(to));
+            if (!(to > start)) {
+                continue;                      // the dash before the line ends where it starts
+            }
+            res = fn(static_cast<float>(start), static_cast<float>(to));
             if (!res) {
                 return res;
             }
@@ -60,16 +84,21 @@ namespace sdlpp::detail {
 
     /**
      * @brief Calls @p fn(at) for each dot along a line @p length pixels long, both ends
-     *        included, at its distance from the start, until @p fn returns a failure.
+     *        included, at its distance from the start, until @p fn returns a failure. The line
+     *        starts @p offset pixels into the pattern, so the first dot is @p spacing minus
+     *        that from the start (on the start itself when the offset is a whole period).
      * @pre makes_dots(@p spacing)
      * @return The last result of @p fn; success when there was no dot.
      */
     template<typename F>
-    auto for_each_dot(float length, float spacing, F&& fn) -> std::invoke_result_t<F&, float> {
+    auto for_each_dot(float length, float spacing, float offset, F&& fn) -> std::invoke_result_t<F&, float> {
         std::invoke_result_t<F&, float> res{};
         const double total = static_cast<double>(length);
+        const double period = static_cast<double>(spacing);
+        const double phase = pattern_phase(offset, period);
+        const double first = phase > 0.0 ? period - phase : 0.0;
         for (std::uint64_t k = 0;; ++k) {
-            const double at = static_cast<double>(spacing) * static_cast<double>(k);
+            const double at = first + period * static_cast<double>(k);
             if (!(at <= total)) {
                 break;
             }

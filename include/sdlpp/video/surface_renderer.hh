@@ -247,9 +247,9 @@ public:
     template<point_like P1, point_like P2>
     expected<void, std::string> draw_line(const P1& start, const P2& end) {
         if (line_style_.type == line_style_type::dashed) {
-            return draw_line_dashed(start, end, line_style_.dash, line_style_.gap);
+            return draw_line_dashed(start, end, line_style_.dash, line_style_.gap, line_style_.offset);
         } else if (line_style_.type == line_style_type::dotted) {
-            return draw_line_dotted(start, end, line_style_.spacing);
+            return draw_line_dotted(start, end, line_style_.spacing, line_style_.offset);
         }
         return draw_line_solid(start, end);
     }
@@ -491,7 +491,7 @@ public:
 
             const float ux = dx / length;
             const float uy = dy / length;
-            return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+            return detail::for_each_dash(length, dash, gap, line_style_.offset, [&](float s, float e) {
                 return draw_line_thick_solid(euler::point2f{x1 + ux * s, y1 + uy * s},
                                              euler::point2f{x1 + ux * e, y1 + uy * e}, width);
             });
@@ -516,7 +516,7 @@ public:
 
             const float ux = dx / length;
             const float uy = dy / length;
-            return detail::for_each_dot(length, spacing, [&](float s) {
+            return detail::for_each_dot(length, spacing, line_style_.offset, [&](float s) {
                 return fill_circle(euler::point2f{x1 + ux * s, y1 + uy * s}, r);
             });
         }
@@ -530,10 +530,12 @@ public:
      * @param dash Length of solid dash in pixels
      * @param gap Length of gap in pixels; when @p dash + @p gap is under one pixel, or a
      *            length is not finite, the line is drawn solid
+     * @param offset How far into the pattern the line starts, in pixels (line_style::offset)
      * @return Expected<void> - empty on success, error message on failure
      */
     template<point_like P1, point_like P2>
-    expected<void, std::string> draw_line_dashed(const P1& start, const P2& end, float dash, float gap) {
+    expected<void, std::string> draw_line_dashed(const P1& start, const P2& end, float dash, float gap,
+                                                 float offset = 0.0f) {
         if (!surface_) {
             return make_unexpectedf("Invalid surface");
         }
@@ -553,7 +555,7 @@ public:
 
         const float ux = dx / length;
         const float uy = dy / length;
-        return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+        return detail::for_each_dash(length, dash, gap, offset, [&](float s, float e) {
             return draw_line_solid(euler::point2f{x1 + ux * s, y1 + uy * s}, euler::point2f{x1 + ux * e, y1 + uy * e});
         });
     }
@@ -564,10 +566,11 @@ public:
      * @param end Ending point
      * @param spacing Space between dots in pixels; under one pixel, or not finite, the line
      *                is drawn solid
+     * @param offset How far into the pattern the line starts, in pixels (line_style::offset)
      * @return Expected<void> - empty on success, error message on failure
      */
     template<point_like P1, point_like P2>
-    expected<void, std::string> draw_line_dotted(const P1& start, const P2& end, float spacing) {
+    expected<void, std::string> draw_line_dotted(const P1& start, const P2& end, float spacing, float offset = 0.0f) {
         if (!surface_) {
             return make_unexpectedf("Invalid surface");
         }
@@ -590,7 +593,7 @@ public:
 
         const float ux = dx / length;
         const float uy = dy / length;
-        return detail::for_each_dot(length, spacing, [&](float s) {
+        return detail::for_each_dot(length, spacing, offset, [&](float s) {
             return draw_point(euler::point2f{x1 + ux * s, y1 + uy * s});
         });
     }

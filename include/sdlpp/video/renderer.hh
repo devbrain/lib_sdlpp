@@ -541,9 +541,9 @@ namespace sdlpp {
              */
             expected <void, std::string> draw_line(float x1, float y1, float x2, float y2) {
                 if (style_.type == line_style_type::dashed) {
-                    return draw_line_dashed(x1, y1, x2, y2, style_.dash, style_.gap);
+                    return draw_line_dashed(x1, y1, x2, y2, style_.dash, style_.gap, style_.offset);
                 } else if (style_.type == line_style_type::dotted) {
-                    return draw_line_dotted(x1, y1, x2, y2, style_.spacing);
+                    return draw_line_dotted(x1, y1, x2, y2, style_.spacing, style_.offset);
                 }
                 return draw_line_solid(x1, y1, x2, y2);
             }
@@ -1838,9 +1838,11 @@ namespace sdlpp {
              * @param dash Length of solid dash in pixels
              * @param gap Length of gap in pixels; when @p dash + @p gap is under one pixel, or a
              *            length is not finite, the line is drawn solid
+             * @param offset How far into the pattern the line starts, in pixels (line_style::offset)
              * @return Expected<void> - empty on success, error message on failure
              */
-            SDLPP_EXPORT expected<void, std::string> draw_line_dashed(float x1, float y1, float x2, float y2, float dash, float gap);
+            SDLPP_EXPORT expected<void, std::string> draw_line_dashed(float x1, float y1, float x2, float y2, float dash, float gap,
+                                                                      float offset = 0.0f);
 
             /**
              * @brief Draw a dashed line
@@ -1849,15 +1851,17 @@ namespace sdlpp {
              * @param dash Length of solid dash in pixels
              * @param gap Length of gap in pixels; when @p dash + @p gap is under one pixel, or a
              *            length is not finite, the line is drawn solid
+             * @param offset How far into the pattern the line starts, in pixels (line_style::offset)
              * @return Expected<void> - empty on success, error message on failure
              */
             template<point_like P1, point_like P2>
-            expected<void, std::string> draw_line_dashed(const P1& start, const P2& end, float dash, float gap) {
+            expected<void, std::string> draw_line_dashed(const P1& start, const P2& end, float dash, float gap,
+                                                         float offset = 0.0f) {
                 return draw_line_dashed(static_cast<float>(get_x(start)), 
                                         static_cast<float>(get_y(start)), 
                                         static_cast<float>(get_x(end)), 
                                         static_cast<float>(get_y(end)), 
-                                        dash, gap);
+                                        dash, gap, offset);
             }
 
             /**
@@ -1868,9 +1872,11 @@ namespace sdlpp {
              * @param y2 Ending Y coordinate
              * @param spacing Space between dots in pixels; under one pixel, or not finite, the line
              *                is drawn solid
+             * @param offset How far into the pattern the line starts, in pixels (line_style::offset)
              * @return Expected<void> - empty on success, error message on failure
              */
-            SDLPP_EXPORT expected<void, std::string> draw_line_dotted(float x1, float y1, float x2, float y2, float spacing);
+            SDLPP_EXPORT expected<void, std::string> draw_line_dotted(float x1, float y1, float x2, float y2, float spacing,
+                                                                      float offset = 0.0f);
 
             /**
              * @brief Draw a dotted line
@@ -1878,15 +1884,17 @@ namespace sdlpp {
              * @param end Ending point
              * @param spacing Space between dots in pixels; under one pixel, or not finite, the line
              *                is drawn solid
+             * @param offset How far into the pattern the line starts, in pixels (line_style::offset)
              * @return Expected<void> - empty on success, error message on failure
              */
             template<point_like P1, point_like P2>
-            expected<void, std::string> draw_line_dotted(const P1& start, const P2& end, float spacing) {
+            expected<void, std::string> draw_line_dotted(const P1& start, const P2& end, float spacing,
+                                                         float offset = 0.0f) {
                 return draw_line_dotted(static_cast<float>(get_x(start)), 
                                         static_cast<float>(get_y(start)), 
                                         static_cast<float>(get_x(end)), 
                                         static_cast<float>(get_y(end)), 
-                                        spacing);
+                                        spacing, offset);
             }
 
             /**

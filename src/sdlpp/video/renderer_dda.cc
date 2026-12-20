@@ -139,7 +139,7 @@ expected<void, std::string> renderer::draw_line_thick(float x1, float y1, float 
 
         const float ux = dx / length;
         const float uy = dy / length;
-        return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+        return detail::for_each_dash(length, dash, gap, style_.offset, [&](float s, float e) {
             return draw_line_thick_solid(x1 + ux * s, y1 + uy * s, x1 + ux * e, y1 + uy * e, width);
         });
     } else if (style_.type == line_style_type::dotted) {
@@ -158,7 +158,7 @@ expected<void, std::string> renderer::draw_line_thick(float x1, float y1, float 
 
         const float ux = dx / length;
         const float uy = dy / length;
-        return detail::for_each_dot(length, spacing, [&](float s) {
+        return detail::for_each_dot(length, spacing, style_.offset, [&](float s) {
             return fill_circle(static_cast<int>(std::round(x1 + ux * s)), static_cast<int>(std::round(y1 + uy * s)), r);
         });
     }
@@ -411,7 +411,8 @@ expected<void, std::string> renderer::draw_bezier_cubic(float x0, float y0, floa
     return {};
 }
 
-expected<void, std::string> renderer::draw_line_dashed(float x1, float y1, float x2, float y2, float dash, float gap) {
+expected<void, std::string> renderer::draw_line_dashed(float x1, float y1, float x2, float y2, float dash, float gap,
+                                                       float offset) {
     if (!ptr) {
         return make_unexpectedf("Invalid renderer");
     }
@@ -426,12 +427,13 @@ expected<void, std::string> renderer::draw_line_dashed(float x1, float y1, float
 
     const float ux = dx / length;
     const float uy = dy / length;
-    return detail::for_each_dash(length, dash, gap, [&](float s, float e) {
+    return detail::for_each_dash(length, dash, gap, offset, [&](float s, float e) {
         return draw_line_solid(x1 + ux * s, y1 + uy * s, x1 + ux * e, y1 + uy * e);
     });
 }
 
-expected<void, std::string> renderer::draw_line_dotted(float x1, float y1, float x2, float y2, float spacing) {
+expected<void, std::string> renderer::draw_line_dotted(float x1, float y1, float x2, float y2, float spacing,
+                                                       float offset) {
     if (!ptr) {
         return make_unexpectedf("Invalid renderer");
     }
@@ -449,7 +451,7 @@ expected<void, std::string> renderer::draw_line_dotted(float x1, float y1, float
 
     const float ux = dx / length;
     const float uy = dy / length;
-    return detail::for_each_dot(length, spacing, [&](float s) {
+    return detail::for_each_dot(length, spacing, offset, [&](float s) {
         return draw_point(x1 + ux * s, y1 + uy * s);
     });
 }
