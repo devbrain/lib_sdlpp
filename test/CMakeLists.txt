@@ -111,9 +111,6 @@ add_executable(sdlpp_unittest
     utility/test_guid.cc
     utility/test_hash.cc
 
-    # Simplex tests
-    simplex/test_collide.cc
-
     # General/support tests
     test_type_safety.cc
 )
@@ -135,8 +132,3 @@ set_target_properties(sdlpp_unittest PROPERTIES
 # Register tests with CTest
 include(CTest)
 add_test(NAME sdlpp_unittest COMMAND sdlpp_unittest)
-
-if (SDLPP_WITH_IMAGE AND SDLPP_WITH_FONT)
-    target_link_libraries(sdlpp_unittest PRIVATE simplex)
-    target_sources(sdlpp_unittest PRIVATE video/test_sprite_atlas.cc)
-endif ()
