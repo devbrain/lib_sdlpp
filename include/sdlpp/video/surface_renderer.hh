@@ -559,6 +559,9 @@ public:
         const float ux = dx / length;
         const float uy = dy / length;
         return detail::for_each_pixel_dash(length, dash, gap, offset, [&](float s, float e) {
+            if (e == s) {
+                return draw_point(euler::point2f{x1 + ux * s, y1 + uy * s});
+            }
             return draw_line_solid(euler::point2f{x1 + ux * s, y1 + uy * s}, euler::point2f{x1 + ux * e, y1 + uy * e});
         });
     }

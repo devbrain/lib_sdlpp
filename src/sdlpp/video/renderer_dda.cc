@@ -428,6 +428,9 @@ expected<void, std::string> renderer::draw_line_dashed(float x1, float y1, float
     const float ux = dx / length;
     const float uy = dy / length;
     return detail::for_each_pixel_dash(length, dash, gap, offset, [&](float s, float e) {
+        if (e == s) {
+            return draw_point(x1 + ux * s, y1 + uy * s);   // a line of no length may draw nothing
+        }
         return draw_line_solid(x1 + ux * s, y1 + uy * s, x1 + ux * e, y1 + uy * e);
     });
 }

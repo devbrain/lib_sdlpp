@@ -222,6 +222,8 @@ TEST_SUITE("line pattern") {
         CHECK(pixel_dashes_of(5.0f, 3.0f, 2.0f, 0.0f) == dashes_t{{0.0f, 2.0f}, {5.0f, 5.0f}});
 
         const std::string dashes_3_2 = "###..###..###..###..###.................";
+        // The last dash cut to one pixel: drawn as that pixel.
+        const std::string dashes_4_4 = "####....####....####....#...............";
         const std::string dashes_4_4_from_2 = "##....####....####......................";
         const auto dashed = [](const line_style& style) {
             return [style](renderer& r) {
@@ -230,6 +232,8 @@ TEST_SUITE("line pattern") {
             };
         };
         CHECK(row(by_renderer(dashed(line_style::dashed(3.0f, 2.0f))), 1) == dashes_3_2);
+        CHECK(row(by_renderer([](renderer& r) { REQUIRE(r.draw_line_dashed(0.0f, 1.0f, 24.0f, 1.0f, 4.0f, 4.0f)); }), 1)
+              == dashes_4_4);
         CHECK(row(by_renderer([](renderer& r) { REQUIRE(r.draw_line_dashed(0.0f, 1.0f, 22.0f, 1.0f, 3.0f, 2.0f)); }), 1)
               == dashes_3_2);
         CHECK(row(by_renderer([](renderer& r) {
@@ -251,6 +255,9 @@ TEST_SUITE("line pattern") {
               }), 1) == dashes_3_2);
         CHECK(row(by_surface_renderer([&](surface_renderer& r) { REQUIRE(r.draw_line_dashed(a, b, 3.0f, 2.0f)); }), 1)
               == dashes_3_2);
+        CHECK(row(by_surface_renderer([&](surface_renderer& r) {
+                  REQUIRE(r.draw_line_dashed(a, point_i{24, 1}, 4.0f, 4.0f));
+              }), 1) == dashes_4_4);
         CHECK(row(by_surface_renderer([&](surface_renderer& r) {
                   REQUIRE(r.draw_line_dashed(a, point_i{17, 1}, 4.0f, 4.0f, 2.0f));
               }), 1) == dashes_4_4_from_2);

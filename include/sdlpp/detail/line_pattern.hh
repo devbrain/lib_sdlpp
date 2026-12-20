@@ -91,7 +91,9 @@ namespace sdlpp::detail {
      * outer edge of its first pixel to the outer edge of its last, @p length + 1 pixels, as
      * for_each_dash() lays one, and a dash lights from where it starts to a pixel short of
      * where it ends: a dash of n pixels lights n along a row or a column, and a gap of n
-     * leaves n dark. A dash under a pixel long lights none.
+     * leaves n dark. A dash under a pixel long lights none; one that lights a single pixel
+     * comes as @p from equal to @p to, to be drawn as a point, as a line of no length may draw
+     * nothing.
      * @pre makes_dashes(@p dash, @p gap)
      * @return The last result of @p fn; success when there was no dash.
      */
