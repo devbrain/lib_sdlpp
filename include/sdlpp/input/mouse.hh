@@ -678,6 +678,24 @@ namespace sdlpp {
     }
 
     /**
+     * @brief Make the default cursor the active one again, after cursor::set() changed it.
+     *        The cursor that was active is not destroyed: its owner still holds it.
+     *
+     * @return Expected<void> - empty on success, error message on failure (no default cursor:
+     *         the video subsystem is not initialized)
+     */
+    inline expected <void, std::string> set_default_cursor() {
+        SDL_Cursor* const c = SDL_GetDefaultCursor();
+        if (!c) {
+            return make_unexpectedf("No default cursor");
+        }
+        if (!SDL_SetCursor(c)) {
+            return make_unexpectedf(get_error());
+        }
+        return {};
+    }
+
+    /**
      * @brief Show the cursor
      *
      * @return Expected<void> - empty on success, error message on failure

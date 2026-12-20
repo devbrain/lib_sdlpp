@@ -19,6 +19,7 @@
 #include <sdlpp/detail/pointer.hh>
 #include <sdlpp/utility/geometry.hh>
 #include <sdlpp/video/pixels.hh>
+#include <sdlpp/video/surface.hh>
 #include <sdlpp/detail/geometry_conversion.hh>
 #include <sdlpp/utility/dimension.hh>
 #include <sdlpp/utility/coordinate_spaces.hh>
@@ -817,6 +818,16 @@ namespace sdlpp {
                 }
 
                 return {};
+            }
+
+            /**
+             * @brief Set window icon. SDL keeps its own copy: @p icon can go afterwards.
+             * @param icon Surface to use as icon
+             * @return Expected<void> - empty on success, error message on failure (an empty
+             *         surface, or a video driver without window icons)
+             */
+            expected <void, std::string> set_icon(const surface& icon) {
+                return set_icon(icon.get());
             }
 
             // ==================== Progress Indicators (SDL 3.4.0+) ====================

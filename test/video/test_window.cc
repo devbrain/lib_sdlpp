@@ -194,6 +194,22 @@ TEST_SUITE("window") {
             }
         }
         
+        SUBCASE("icon from a surface") {
+            // An empty surface is refused before SDL is asked, on every driver.
+            const surface empty;
+            const auto refused = w.set_icon(empty);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.error() == "Invalid icon surface");
+
+            auto icon = surface::create_rgb(16, 16, pixel_format_enum::RGBA8888);
+            REQUIRE(icon.has_value());
+            const auto result = w.set_icon(*icon);
+            if (!result) {
+                // The dummy and offscreen drivers have no window icons.
+                MESSAGE("Window icons not supported by this video driver: " << result.error());
+            }
+        }
+
         SUBCASE("position manipulation") {
             auto result = w.set_position(100, 200);
             CHECK(result.has_value());

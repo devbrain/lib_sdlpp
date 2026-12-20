@@ -64,6 +64,19 @@ TEST_SUITE("mouse") {
             auto* default_cursor = get_default_cursor();
             CHECK(default_cursor != nullptr);
         }
+
+        SUBCASE("set_default_cursor makes the default cursor active again") {
+            auto pixels = surface::create_rgb(4, 4, pixel_format_enum::RGBA8888);
+            REQUIRE(pixels.has_value());
+            auto custom = cursor::create_color(*pixels, 1, 1);
+            REQUIRE(custom.has_value());
+            REQUIRE(custom->set().has_value());
+            REQUIRE(get_cursor() == custom->get());
+
+            REQUIRE(set_default_cursor().has_value());
+            CHECK(get_cursor() == get_default_cursor());
+            CHECK(custom->is_valid()); // set_default_cursor leaves the custom cursor to its owner
+        }
         
         SUBCASE("mouse state helper") {
             mouse_state_helper helper;
