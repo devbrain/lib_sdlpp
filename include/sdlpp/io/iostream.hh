@@ -706,22 +706,24 @@ namespace sdlpp {
      * @param mode File open mode
      * @return Expected containing the iostream, or error message
      */
+    inline expected <iostream, std::string> open_file(const std::string& file, file_mode mode);
+
     inline expected <iostream, std::string> open_file(const std::filesystem::path& path, file_mode mode) {
-        SDL_IOStream* io = SDL_IOFromFile(sdlpp::detail::path_to_utf8(path).c_str(), to_string(mode));
-        if (!io) {
-            return make_unexpectedf(get_error());
-        }
-        return iostream(io);
+        return open_file(sdlpp::detail::path_to_utf8(path), mode);
     }
 
     /**
      * @brief Create an IOStream from a file (string overload for convenience)
-     * @param file Path to the file
+     * @param file Path to the file, UTF-8, passed to SDL as it is
      * @param mode File open mode
      * @return Expected containing the iostream, or error message
      */
     inline expected <iostream, std::string> open_file(const std::string& file, file_mode mode) {
-        return open_file(sdlpp::detail::path_from_utf8(file), mode);
+        SDL_IOStream* io = SDL_IOFromFile(file.c_str(), to_string(mode));
+        if (!io) {
+            return make_unexpectedf(get_error());
+        }
+        return iostream(io);
     }
 
     /**

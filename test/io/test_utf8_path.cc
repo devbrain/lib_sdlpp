@@ -1,10 +1,12 @@
 #include <doctest/doctest.h>
 #include <sdlpp/core/core.hh>
 #include <sdlpp/detail/utf8_path.hh>
+#include <sdlpp/io/async_io.hh>
 #include <sdlpp/io/filesystem.hh>
 #include <sdlpp/io/iostream.hh>
 #include <sdlpp/io/storage.hh>
 #include <sdlpp/system/platform.hh>
+#include <sdlpp/system/shared_object.hh>
 
 #include <algorithm>
 #include <cstdlib>
@@ -101,6 +103,17 @@ TEST_SUITE("utf8 paths") {
                                    sdlpp::file_mode::read).has_value());
         }
 
+        SUBCASE("async I/O, from a path and from a UTF-8 string") {
+            std::filesystem::create_directories(dir);
+            std::ofstream{dir / file_name} << "text";
+            auto queue = sdlpp::async_io_queue::create();
+            REQUIRE(queue.has_value());
+
+            CHECK(sdlpp::async_io::open_file(dir / file_name, sdlpp::file_mode::read, *queue).has_value());
+            CHECK(sdlpp::async_io::open_file(sdlpp::detail::path_to_utf8(dir / file_name),
+                                             sdlpp::file_mode::read, *queue).has_value());
+        }
+
         SUBCASE("file storage root") {
             std::filesystem::create_directories(dir);
             auto stor = sdlpp::storage::open_file(dir);
@@ -122,6 +135,17 @@ TEST_SUITE("utf8 paths") {
             std::error_code ec;
             std::filesystem::remove(*pref, ec);
         }
+    }
+
+    TEST_CASE("a string name that is not UTF-8 is an error, not a crash") {
+        // The string overloads hand the text to SDL as it is. Converting it to a path first
+        // throws on Windows, which in a noexcept call ends the program.
+        const std::string not_utf8 = "\xff\xfe_missing.txt";
+        CHECK_FALSE(sdlpp::open_file(not_utf8, sdlpp::file_mode::read).has_value());
+        auto queue = sdlpp::async_io_queue::create();
+        REQUIRE(queue.has_value());
+        CHECK_FALSE(sdlpp::async_io::open_file(not_utf8, sdlpp::file_mode::read, *queue).has_value());
+        CHECK_FALSE(sdlpp::shared_object::load(not_utf8.c_str()).has_value());
     }
 
     TEST_CASE("filesystem::glob_directory reports SDL's failure") {

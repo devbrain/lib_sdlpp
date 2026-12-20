@@ -97,25 +97,22 @@ namespace sdlpp {
              */
             [[nodiscard]] static expected <shared_object, std::string> load(
                 const std::filesystem::path& path) noexcept {
-                SDL_SharedObject* handle = SDL_LoadObject(sdlpp::detail::path_to_utf8(path).c_str());
-                if (!handle) {
-                    return make_unexpectedf(get_error());
-                }
-
-                shared_object obj;
-                obj.handle_ = handle;
-                return obj;
+                return load_utf8(sdlpp::detail::path_to_utf8(path).c_str());
             }
 
             /**
              * @brief Load a shared object from file
-             * @param name Library name (without extension)
-             * @return Expected containing the shared object or error message
+             * @param name Library name (without extension), UTF-8, passed to SDL as it is
+             * @return Expected containing the shared object or error message; an error for a
+             *         null name (SDL would load the program itself)
              * @note This is a convenience overload for string names
              */
             [[nodiscard]] static expected <shared_object, std::string> load(
                 const char* name) noexcept {
-                return load(sdlpp::detail::path_from_utf8(name));
+                if (name == nullptr) {
+                    return make_unexpectedf("Shared object name is null");
+                }
+                return load_utf8(name);
             }
 
             /**
@@ -243,6 +240,18 @@ namespace sdlpp {
             }
 
         private:
+            // Both load()s: SDL takes the name as UTF-8.
+            [[nodiscard]] static expected <shared_object, std::string> load_utf8(const char* name) noexcept {
+                SDL_SharedObject* handle = SDL_LoadObject(name);
+                if (!handle) {
+                    return make_unexpectedf(get_error());
+                }
+
+                shared_object obj;
+                obj.handle_ = handle;
+                return obj;
+            }
+
             SDL_SharedObject* handle_ = nullptr;
     };
 

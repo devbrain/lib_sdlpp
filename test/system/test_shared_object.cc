@@ -68,6 +68,12 @@ TEST_SUITE("shared_object") {
             CHECK_FALSE(result.has_value());
             CHECK(!result.error().empty());
         }
+
+        SUBCASE("a null name is an error, not the program itself") {
+            auto result = sdlpp::shared_object::load(static_cast <const char*>(nullptr));
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.error() == "Shared object name is null");
+        }
         
         SUBCASE("convenience function") {
             auto result = sdlpp::load_shared_object(MATH_LIB);

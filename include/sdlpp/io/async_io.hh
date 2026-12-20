@@ -228,16 +228,12 @@ namespace sdlpp {
                 const std::filesystem::path& path,
                 file_mode mode,
                 async_io_queue& queue) noexcept {
-                auto* raw = SDL_AsyncIOFromFile(sdlpp::detail::path_to_utf8(path).c_str(), to_string(mode));
-                if (!raw) {
-                    return make_unexpectedf(get_error());
-                }
-                return async_io{async_io_ptr{raw}, queue};
+                return open_utf8(sdlpp::detail::path_to_utf8(path).c_str(), mode, queue);
             }
 
             /**
              * @brief Open a file for async I/O (string overload for convenience)
-             * @param filename Path to the file
+             * @param filename Path to the file, UTF-8, passed to SDL as it is
              * @param mode File open mode
              * @param queue The async I/O queue to use
              * @return Async I/O instance or error
@@ -246,7 +242,7 @@ namespace sdlpp {
                 const std::string& filename,
                 file_mode mode,
                 async_io_queue& queue) noexcept {
-                return open_file(sdlpp::detail::path_from_utf8(filename), mode, queue);
+                return open_utf8(filename.c_str(), mode, queue);
             }
 
             // Note: SDL3 doesn't have SDL_AsyncIOFromFP, only SDL_AsyncIOFromFile
@@ -436,6 +432,16 @@ namespace sdlpp {
             [[nodiscard]] explicit operator bool() const noexcept { return static_cast <bool>(ptr_); }
 
         private:
+            // Both open_file()s: SDL takes the name as UTF-8.
+            [[nodiscard]] static expected <async_io, std::string> open_utf8(
+                const char* filename, file_mode mode, async_io_queue& queue) noexcept {
+                auto* raw = SDL_AsyncIOFromFile(filename, to_string(mode));
+                if (!raw) {
+                    return make_unexpectedf(get_error());
+                }
+                return async_io{async_io_ptr{raw}, queue};
+            }
+
             async_io_ptr ptr_;
             async_io_queue* queue_{nullptr};
     };
@@ -460,7 +466,7 @@ namespace sdlpp {
 
     /**
      * @brief Load a file asynchronously (string overload for convenience)
-     * @param filename Path to the file to load
+     * @param filename Path to the file to load, UTF-8, passed to SDL as it is
      * @param queue The async I/O queue to use
      * @param userdata Optional user data passed to the completion handler
      * @return true on success, false on failure
@@ -469,7 +475,7 @@ namespace sdlpp {
         const std::string& filename,
         async_io_queue& queue,
         void* userdata = nullptr) noexcept {
-        return load_file_async(sdlpp::detail::path_from_utf8(filename), queue, userdata);
+        return SDL_LoadFileAsync(filename.c_str(), queue.get(), userdata);
     }
 
     /**

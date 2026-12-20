@@ -3,6 +3,7 @@
 //
 
 #include <doctest/doctest.h>
+#include <cmath>
 #include <sdlpp/core/sdl.hh>
 
 #include "sdlpp/video/window.hh"
@@ -104,8 +105,8 @@ TEST_SUITE("window") {
             CHECK(pixels->width >= 640);
             CHECK(pixels->height >= 480);
             const float density = SDL_GetWindowPixelDensity(w.get());
-            CHECK(pixels->width == static_cast <int>(640 * density));
-            CHECK(pixels->height == static_cast <int>(480 * density));
+            CHECK(pixels->width == static_cast <int>(std::lround(640 * density)));
+            CHECK(pixels->height == static_cast <int>(std::lround(480 * density)));
             
             // Check that it's not fullscreen by default
             CHECK(!w.is_fullscreen());
