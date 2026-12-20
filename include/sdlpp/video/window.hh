@@ -328,6 +328,34 @@ namespace sdlpp {
                 return S{w, h};
             }
 
+            /**
+             * @brief Get the size of the window's client area in pixels (SDL_GetWindowSizeInPixels):
+             *        the drawable's size, which a high-density display makes larger than
+             *        get_size(), in window coordinates.
+             * @tparam S Size type to return (defaults to built-in size if available)
+             * @return Expected containing size, or error message
+             */
+            template<size_like S =
+#ifdef SDLPP_HAS_BUILTIN_GEOMETRY
+                size_i
+#else
+                void
+#endif
+            >
+            [[nodiscard]] expected <S, std::string> get_size_in_pixels() const
+                requires (!std::is_void_v<S>) {
+                if (!ptr) {
+                    return make_unexpectedf("Invalid window");
+                }
+
+                int w, h;
+                if (!SDL_GetWindowSizeInPixels(ptr.get(), &w, &h)) {
+                    return make_unexpectedf(get_error());
+                }
+
+                return S{w, h};
+            }
+
             // ---- typed coordinate conversions (coordinate_spaces.hh) ------------------------
 
             /**

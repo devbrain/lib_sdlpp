@@ -20,6 +20,7 @@ add_executable(sdlpp_unittest
     app/test_game_application.cc
 
     # Core tests
+    core/test_app_metadata.cc
     core/test_core_enum_operators.cc
     core/test_error.cc
     core/test_log.cc

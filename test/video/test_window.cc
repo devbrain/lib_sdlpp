@@ -96,6 +96,16 @@ TEST_SUITE("window") {
             REQUIRE(size.has_value());
             CHECK(size->width == 640);
             CHECK(size->height == 480);
+
+            // In pixels: a density of 1 (no high-density flag) keeps the size, and the pixels
+            // never are fewer than the window coordinates.
+            auto pixels = w.get_size_in_pixels();
+            REQUIRE(pixels.has_value());
+            CHECK(pixels->width >= 640);
+            CHECK(pixels->height >= 480);
+            const float density = SDL_GetWindowPixelDensity(w.get());
+            CHECK(pixels->width == static_cast <int>(640 * density));
+            CHECK(pixels->height == static_cast <int>(480 * density));
             
             // Check that it's not fullscreen by default
             CHECK(!w.is_fullscreen());
@@ -452,6 +462,10 @@ TEST_SUITE("window") {
             auto size = invalid_window.get_size();
             CHECK(!size.has_value());
             CHECK(size.error() == "Invalid window");
+
+            auto pixels = invalid_window.get_size_in_pixels();
+            CHECK(!pixels.has_value());
+            CHECK(pixels.error() == "Invalid window");
             
             auto pos = invalid_window.get_position();
             CHECK(!pos.has_value());
