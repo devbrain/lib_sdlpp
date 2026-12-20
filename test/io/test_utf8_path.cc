@@ -19,15 +19,20 @@
 // SDL takes and returns paths as UTF-8. The names below mix Cyrillic and Greek, which no single
 // Windows ANSI code page holds, so on Windows a path converted through the narrow encoding
 // comes out wrong (or throws) and these checks fail. Elsewhere the narrow encoding is UTF-8.
+// They are spelled with escapes ("каталог_λ", "файл_λ.txt", "второй_λ.txt", "приложение_λ"),
+// which mean the same characters however the compiler reads the source: MSVC reads a file
+// without a BOM in the ANSI code page unless given /utf-8.
 
 namespace {
     std::string as_utf8(std::u8string_view text) {
         return {text.begin(), text.end()};
     }
 
-    const std::filesystem::path dir_name{u8"каталог_λ"};
-    const std::filesystem::path file_name{u8"файл_λ.txt"};
-    const std::filesystem::path other_name{u8"второй_λ.txt"};
+    const std::filesystem::path dir_name{u8"\u043A\u0430\u0442\u0430\u043B\u043E\u0433_\u03BB"};
+    constexpr std::u8string_view file_text = u8"\u0444\u0430\u0439\u043B_\u03BB.txt";
+    constexpr std::u8string_view app_text = u8"\u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u0435_\u03BB";
+    const std::filesystem::path file_name{file_text};
+    const std::filesystem::path other_name{u8"\u0432\u0442\u043E\u0440\u043E\u0439_\u03BB.txt"};
 
     class temp_root {
         public:
@@ -54,8 +59,8 @@ namespace {
 
 TEST_SUITE("utf8 paths") {
     TEST_CASE("the helpers convert between a path and UTF-8") {
-        CHECK(sdlpp::detail::path_to_utf8(file_name) == as_utf8(u8"файл_λ.txt"));
-        CHECK(sdlpp::detail::path_from_utf8(as_utf8(u8"файл_λ.txt")) == file_name);
+        CHECK(sdlpp::detail::path_to_utf8(file_name) == as_utf8(file_text));
+        CHECK(sdlpp::detail::path_from_utf8(as_utf8(file_text)) == file_name);
 
         const std::filesystem::path nested = dir_name / file_name;
         CHECK(sdlpp::detail::path_from_utf8(sdlpp::detail::path_to_utf8(nested)) == nested);
@@ -123,13 +128,13 @@ TEST_SUITE("utf8 paths") {
         }
 
         SUBCASE("a folder SDL makes and names") {
-            auto pref = sdlpp::filesystem::get_pref_path("sdlpp_test", as_utf8(u8"приложение_λ"));
+            auto pref = sdlpp::filesystem::get_pref_path("sdlpp_test", as_utf8(app_text));
             REQUIRE(pref.has_value());
             CHECK(std::filesystem::is_directory(*pref));
-            CHECK(pref->parent_path().filename() == std::filesystem::path(u8"приложение_λ"));
+            CHECK(pref->parent_path().filename() == std::filesystem::path(app_text));
 
             const std::filesystem::path same = sdlpp::directories::get_pref_path(
-                "sdlpp_test", as_utf8(u8"приложение_λ"));
+                "sdlpp_test", as_utf8(app_text));
             CHECK(same == *pref);
 
             std::error_code ec;
