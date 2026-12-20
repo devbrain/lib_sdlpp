@@ -18,6 +18,7 @@
 #include <sdlpp/core/error.hh>
 #include <sdlpp/detail/expected.hh>
 #include <sdlpp/detail/pointer.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <sdlpp/io/io_common.hh>
 #include <string>
 #include <vector>
@@ -706,7 +707,7 @@ namespace sdlpp {
      * @return Expected containing the iostream, or error message
      */
     inline expected <iostream, std::string> open_file(const std::filesystem::path& path, file_mode mode) {
-        SDL_IOStream* io = SDL_IOFromFile(path.string().c_str(), to_string(mode));
+        SDL_IOStream* io = SDL_IOFromFile(sdlpp::detail::path_to_utf8(path).c_str(), to_string(mode));
         if (!io) {
             return make_unexpectedf(get_error());
         }
@@ -720,7 +721,7 @@ namespace sdlpp {
      * @return Expected containing the iostream, or error message
      */
     inline expected <iostream, std::string> open_file(const std::string& file, file_mode mode) {
-        return open_file(std::filesystem::path(file), mode);
+        return open_file(sdlpp::detail::path_from_utf8(file), mode);
     }
 
     /**

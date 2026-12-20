@@ -12,6 +12,7 @@
 #include <sdlpp/core/error.hh>
 
 #include <sdlpp/detail/expected.hh>
+#include <sdlpp/detail/utf8_path.hh>
 
 #include <cstdint>
 #include <filesystem>
@@ -119,8 +120,10 @@ namespace sdlpp {
             [[nodiscard]] static expected <storage, std::string> open_title(
                 const std::string_view& override = {},
                 SDL_PropertiesID props = 0) noexcept {
-                const char* path = override.empty() ? nullptr : override.data();
-                auto* raw = SDL_OpenTitleStorage(path, props);
+                // SDL requires null-terminated strings
+                const std::string override_str(override);
+                auto* raw = SDL_OpenTitleStorage(override_str.empty() ? nullptr : override_str.c_str(),
+                                                 props);
                 if (!raw) {
                     return make_unexpectedf(get_error());
                 }
@@ -138,7 +141,10 @@ namespace sdlpp {
                 const std::string_view& org,
                 const std::string_view& app,
                 SDL_PropertiesID props = 0) noexcept {
-                auto* raw = SDL_OpenUserStorage(org.data(), app.data(), props);
+                // SDL requires null-terminated strings
+                const std::string org_str(org);
+                const std::string app_str(app);
+                auto* raw = SDL_OpenUserStorage(org_str.c_str(), app_str.c_str(), props);
                 if (!raw) {
                     return make_unexpectedf(get_error());
                 }
@@ -152,7 +158,7 @@ namespace sdlpp {
              */
             [[nodiscard]] static expected <storage, std::string> open_file(
                 const std::filesystem::path& path) noexcept {
-                auto* raw = SDL_OpenFileStorage(path.string().c_str());
+                auto* raw = SDL_OpenFileStorage(sdlpp::detail::path_to_utf8(path).c_str());
                 if (!raw) {
                     return make_unexpectedf(get_error());
                 }
@@ -216,7 +222,8 @@ namespace sdlpp {
                 }
 
                 std::uint64_t size = 0;
-                if (!SDL_GetStorageFileSize(ptr_.get(), path.data(), &size)) {
+                const std::string path_str(path);
+                if (!SDL_GetStorageFileSize(ptr_.get(), path_str.c_str(), &size)) {
                     return make_unexpectedf(get_error());
                 }
                 return size;
@@ -236,7 +243,8 @@ namespace sdlpp {
 
                 std::vector <std::uint8_t> buffer(size_result.value());
                 if (!buffer.empty()) {
-                    if (!SDL_ReadStorageFile(ptr_.get(), path.data(), buffer.data(), buffer.size())) {
+                    const std::string path_str(path);
+                    if (!SDL_ReadStorageFile(ptr_.get(), path_str.c_str(), buffer.data(), buffer.size())) {
                         return make_unexpectedf(get_error());
                     }
                 }
@@ -252,7 +260,7 @@ namespace sdlpp {
             [[nodiscard]] bool read_file_into(
                 const std::string_view& path,
                 std::span <std::uint8_t> buffer) const noexcept {
-                return ptr_ && SDL_ReadStorageFile(ptr_.get(), path.data(),
+                return ptr_ && SDL_ReadStorageFile(ptr_.get(), std::string(path).c_str(),
                                                    buffer.data(), buffer.size());
             }
 
@@ -265,7 +273,7 @@ namespace sdlpp {
             [[nodiscard]] bool write_file(
                 const std::string_view& path,
                 std::span <const std::uint8_t> data) const noexcept {
-                return ptr_ && SDL_WriteStorageFile(ptr_.get(), path.data(),
+                return ptr_ && SDL_WriteStorageFile(ptr_.get(), std::string(path).c_str(),
                                                     data.data(), data.size());
             }
 
@@ -292,7 +300,7 @@ namespace sdlpp {
              * @return true on success, false on error
              */
             [[nodiscard]] bool create_directory(const std::string_view& path) const noexcept {
-                return ptr_ && SDL_CreateStorageDirectory(ptr_.get(), path.data());
+                return ptr_ && SDL_CreateStorageDirectory(ptr_.get(), std::string(path).c_str());
             }
 
             /**
@@ -320,7 +328,7 @@ namespace sdlpp {
                     return (*cb_data->cb)(fname ? fname : "");
                 };
 
-                return SDL_EnumerateStorageDirectory(ptr_.get(), path.data(), enum_cb, &data);
+                return SDL_EnumerateStorageDirectory(ptr_.get(), std::string(path).c_str(), enum_cb, &data);
             }
 
             /**
@@ -330,6 +338,9 @@ namespace sdlpp {
              */
             [[nodiscard]] expected <std::vector <std::string>, std::string> list_directory(
                 const std::string_view& path) const noexcept {
+                if (!ptr_) {
+                    return make_unexpectedf("Storage not initialized");
+                }
                 std::vector <std::string> entries;
 
                 bool success = enumerate_directory(path, [&entries](const std::string& name) {
@@ -346,7 +357,7 @@ namespace sdlpp {
             /**
              * @brief Glob directory contents with pattern matching
              * @param path Path to the directory
-             * @param pattern Glob pattern (e.g., "*.txt")
+             * @param pattern Glob pattern (e.g., "*.txt"); empty matches every entry
              * @param flags Glob flags
              * @return List of matching entries or error
              */
@@ -358,25 +369,28 @@ namespace sdlpp {
                     return make_unexpectedf("Storage not initialized");
                 }
 
+                // SDL requires null-terminated strings; a null pattern matches everything
+                const std::string path_str(path);
+                const std::string pattern_str(pattern);
                 int count = 0;
-                auto** paths = SDL_GlobStorageDirectory(ptr_.get(), path.data(), pattern.data(),
+                auto** paths = SDL_GlobStorageDirectory(ptr_.get(), path_str.c_str(),
+                                                        pattern_str.empty() ? nullptr : pattern_str.c_str(),
                                                         static_cast <SDL_GlobFlags>(flags), &count);
 
-                if (!paths && count < 0) {
+                // SDL returns NULL on failure, and an allocated (possibly empty) array on success
+                if (!paths) {
                     return make_unexpectedf(get_error());
                 }
 
                 std::vector <std::string> glob_results;
-                if (paths && count > 0) {
-                    glob_results.reserve(static_cast <std::size_t>(count));
-                    // SDL returns a single allocation, iterate through the array
-                    for (int i = 0; i < count; ++i) {
-                        if (paths[i]) {
-                            glob_results.emplace_back(paths[i]);
-                        }
+                glob_results.reserve(static_cast <std::size_t>(count));
+                // SDL returns a single allocation, iterate through the array
+                for (int i = 0; i < count; ++i) {
+                    if (paths[i]) {
+                        glob_results.emplace_back(paths[i]);
                     }
-                    SDL_free(paths);
                 }
+                SDL_free(paths);
                 return glob_results;
             }
 
@@ -394,7 +408,8 @@ namespace sdlpp {
                 }
 
                 SDL_PathInfo info{};
-                if (!SDL_GetStoragePathInfo(ptr_.get(), path.data(), &info)) {
+                const std::string path_str(path);
+                if (!SDL_GetStoragePathInfo(ptr_.get(), path_str.c_str(), &info)) {
                     return make_unexpectedf(get_error());
                 }
                 return path_info::from_sdl(info);
@@ -406,7 +421,7 @@ namespace sdlpp {
              * @return true on success, false on error
              */
             [[nodiscard]] bool remove_path(const std::string_view& path) const noexcept {
-                return ptr_ && SDL_RemoveStoragePath(ptr_.get(), path.data());
+                return ptr_ && SDL_RemoveStoragePath(ptr_.get(), std::string(path).c_str());
             }
 
             /**
@@ -418,7 +433,8 @@ namespace sdlpp {
             [[nodiscard]] bool rename_path(
                 const std::string_view& old_path,
                 const std::string_view& new_path) const noexcept {
-                return ptr_ && SDL_RenameStoragePath(ptr_.get(), old_path.data(), new_path.data());
+                return ptr_ && SDL_RenameStoragePath(ptr_.get(), std::string(old_path).c_str(),
+                                                     std::string(new_path).c_str());
             }
 
             /**
@@ -430,7 +446,8 @@ namespace sdlpp {
             [[nodiscard]] bool copy_file(
                 const std::string_view& src_path,
                 const std::string_view& dst_path) const noexcept {
-                return ptr_ && SDL_CopyStorageFile(ptr_.get(), src_path.data(), dst_path.data());
+                return ptr_ && SDL_CopyStorageFile(ptr_.get(), std::string(src_path).c_str(),
+                                                   std::string(dst_path).c_str());
             }
 
             // Path type checking helpers

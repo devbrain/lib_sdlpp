@@ -75,6 +75,7 @@ add_executable(sdlpp_unittest
     io/test_io_common.cc
     io/test_iostream.cc
     io/test_storage.cc
+    io/test_utf8_path.cc
 
     # System tests
     system/test_system_enum_operators.cc

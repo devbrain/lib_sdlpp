@@ -2,6 +2,8 @@
 #include <sdlpp/io/storage.hh>
 #include <sdlpp/core/core.hh>
 
+#include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <cstdio>
 #include <filesystem>
@@ -360,6 +362,138 @@ TEST_SUITE("storage") {
             
             auto read_result = stor.read_file("nonexistent.txt");
             CHECK_FALSE(read_result.has_value());
+        }
+
+        SUBCASE("listing an unopened storage says so") {
+            storage stor;
+            auto list_result = stor.list_directory("");
+            REQUIRE_FALSE(list_result.has_value());
+            CHECK(list_result.error() == "Storage not initialized");
+        }
+    }
+
+    // Each path below is a view that stops before its backing string does ("a.txt" out of
+    // "a.txtX"). SDL takes C strings, so the storage must hand it exactly the view's characters.
+    TEST_CASE("storage paths are the view's characters only") {
+        auto init = sdlpp::init(init_flags::none);
+        REQUIRE(init);
+
+        const auto view_of = [](const std::string& backing) {
+            return std::string_view(backing).substr(0, backing.size() - 1);
+        };
+
+        SUBCASE("file storage") {
+            temp_directory temp_dir;
+            auto storage_result = storage::open_file(temp_dir.path());
+            REQUIRE(storage_result.has_value());
+            auto& stor = storage_result.value();
+
+            const std::string a_backing = "a.txtX";
+            const std::string c_backing = "c.txtX";
+            const std::string d_backing = "d.txtX";
+            const std::string sub_backing = "subX";
+            const std::string_view a = view_of(a_backing);
+            const std::string_view c = view_of(c_backing);
+            const std::string_view d = view_of(d_backing);
+            const std::string_view sub = view_of(sub_backing);
+
+            REQUIRE(stor.write_file(a, std::string_view("hello")));
+            CHECK(std::filesystem::is_regular_file(temp_dir.path() / "a.txt"));
+            CHECK_FALSE(std::filesystem::exists(temp_dir.path() / "a.txtX"));
+
+            CHECK(stor.exists(a));
+            CHECK(stor.is_file(a));
+            auto size = stor.get_file_size(a);
+            REQUIRE(size.has_value());
+            CHECK(*size == 5);
+            auto bytes = stor.read_file(a);
+            REQUIRE(bytes.has_value());
+            CHECK(std::string(bytes->begin(), bytes->end()) == "hello");
+            std::array <std::uint8_t, 5> into{};
+            CHECK(stor.read_file_into(a, into));
+            CHECK(std::string(into.begin(), into.end()) == "hello");
+
+            REQUIRE(stor.create_directory(sub));
+            CHECK(std::filesystem::is_directory(temp_dir.path() / "sub"));
+            CHECK(stor.is_directory(sub));
+            auto listed = stor.list_directory(sub);
+            REQUIRE(listed.has_value());
+            CHECK(listed->empty());
+
+            REQUIRE(stor.copy_file(a, c));
+            CHECK(std::filesystem::is_regular_file(temp_dir.path() / "c.txt"));
+            REQUIRE(stor.rename_path(c, d));
+            CHECK(std::filesystem::is_regular_file(temp_dir.path() / "d.txt"));
+            CHECK_FALSE(std::filesystem::exists(temp_dir.path() / "c.txt"));
+
+            const std::string pattern_backing = "*.txtX";
+            auto globbed = stor.glob_directory("", view_of(pattern_backing));
+            REQUIRE(globbed.has_value());
+            CHECK(globbed->size() == 2);
+
+            REQUIRE(stor.remove_path(d));
+            CHECK_FALSE(std::filesystem::exists(temp_dir.path() / "d.txt"));
+        }
+
+        SUBCASE("title storage override") {
+            temp_directory temp_dir;
+            {
+                std::ofstream out(temp_dir.path() / "title.txt");
+                out << "title";
+            }
+            const std::string root_backing = temp_dir.path().string() + "X";
+            auto storage_result = storage::open_title(view_of(root_backing));
+            REQUIRE(storage_result.has_value());
+            CHECK(storage_result->is_file("title.txt"));
+        }
+
+        SUBCASE("user storage names") {
+            const std::string org_backing = "sdlpp_testX";
+            const std::string app_backing = "storage_testX";
+            auto viewed = storage::open_user(view_of(org_backing), view_of(app_backing));
+            REQUIRE(viewed.has_value());
+            REQUIRE(viewed->is_ready());
+            REQUIRE(viewed->write_file("view_probe.txt", std::string_view("probe")));
+
+            auto named = storage::open_user("sdlpp_test", "storage_test");
+            REQUIRE(named.has_value());
+            REQUIRE(named->is_ready());
+            CHECK(named->is_file("view_probe.txt"));
+            CHECK(named->remove_path("view_probe.txt"));
+        }
+    }
+
+    TEST_CASE("glob_directory results") {
+        auto init = sdlpp::init(init_flags::none);
+        REQUIRE(init);
+
+        temp_directory temp_dir;
+        auto storage_result = storage::open_file(temp_dir.path());
+        REQUIRE(storage_result.has_value());
+        auto& stor = storage_result.value();
+        REQUIRE(stor.write_file("one.txt", std::string_view("1")));
+        REQUIRE(stor.write_file("two.dat", std::string_view("2")));
+
+        SUBCASE("an empty pattern matches every entry") {
+            auto all = stor.glob_directory("", "");
+            REQUIRE(all.has_value());
+            CHECK(all->size() == 2);
+        }
+
+        SUBCASE("no match is an empty success") {
+            auto none = stor.glob_directory("", "*.png");
+            REQUIRE(none.has_value());
+            CHECK(none->empty());
+        }
+
+        SUBCASE("a path SDL refuses is an error") {
+            auto refused = stor.glob_directory("../outside", "*");
+            CHECK_FALSE(refused.has_value());
+        }
+
+        SUBCASE("a missing directory is an error") {
+            auto missing = stor.glob_directory("no_such_dir", "*");
+            CHECK_FALSE(missing.has_value());
         }
     }
 }

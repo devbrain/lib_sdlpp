@@ -13,6 +13,7 @@
 #include <sdlpp/core/sdl.hh>
 #include <sdlpp/core/error.hh>
 #include <sdlpp/detail/expected.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <string>
 #include <string_view>
 #include <filesystem>
@@ -96,7 +97,7 @@ namespace sdlpp {
              */
             [[nodiscard]] static expected <shared_object, std::string> load(
                 const std::filesystem::path& path) noexcept {
-                SDL_SharedObject* handle = SDL_LoadObject(path.string().c_str());
+                SDL_SharedObject* handle = SDL_LoadObject(sdlpp::detail::path_to_utf8(path).c_str());
                 if (!handle) {
                     return make_unexpectedf(get_error());
                 }
@@ -114,7 +115,7 @@ namespace sdlpp {
              */
             [[nodiscard]] static expected <shared_object, std::string> load(
                 const char* name) noexcept {
-                return load(std::filesystem::path(name));
+                return load(sdlpp::detail::path_from_utf8(name));
             }
 
             /**

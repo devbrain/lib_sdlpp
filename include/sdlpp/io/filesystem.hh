@@ -7,6 +7,7 @@
 #include <sdlpp/core/sdl.hh>
 #include <sdlpp/detail/export.hh>
 #include <sdlpp/detail/pointer.hh>
+#include <sdlpp/detail/utf8_path.hh>
 
 #include <sdlpp/detail/expected.hh>
 
@@ -62,7 +63,7 @@ namespace sdlpp {
             if (!path) {
                 return make_unexpectedf(SDL_GetError());
             }
-            return std::filesystem::path{path};
+            return sdlpp::detail::path_from_utf8(path);
         }
 
         [[nodiscard]] inline expected <std::filesystem::path, std::string> get_pref_path(
@@ -73,7 +74,7 @@ namespace sdlpp {
             if (!path) {
                 return make_unexpectedf(SDL_GetError());
             }
-            return std::filesystem::path{path.get()};
+            return sdlpp::detail::path_from_utf8(path.get());
         }
 
         [[nodiscard]] inline expected <std::filesystem::path, std::string> get_user_folder(
@@ -82,7 +83,7 @@ namespace sdlpp {
             if (!path) {
                 return make_unexpectedf(SDL_GetError());
             }
-            return std::filesystem::path{path};
+            return sdlpp::detail::path_from_utf8(path);
         }
 
         [[nodiscard]] inline expected <std::filesystem::path, std::string> get_current_directory() noexcept {
@@ -92,12 +93,12 @@ namespace sdlpp {
             if (!path) {
                 return make_unexpectedf(SDL_GetError());
             }
-            return std::filesystem::path{path.get()};
+            return sdlpp::detail::path_from_utf8(path.get());
         }
 
         [[nodiscard]] inline expected <void, std::string> create_directory(
             const std::filesystem::path& path) noexcept {
-            if (!SDL_CreateDirectory(path.string().c_str())) {
+            if (!SDL_CreateDirectory(sdlpp::detail::path_to_utf8(path).c_str())) {
                 return make_unexpectedf(SDL_GetError());
             }
             return {};
@@ -105,7 +106,7 @@ namespace sdlpp {
 
         [[nodiscard]] inline expected <void, std::string> remove_path(
             const std::filesystem::path& path) noexcept {
-            if (!SDL_RemovePath(path.string().c_str())) {
+            if (!SDL_RemovePath(sdlpp::detail::path_to_utf8(path).c_str())) {
                 return make_unexpectedf(SDL_GetError());
             }
             return {};
@@ -114,7 +115,7 @@ namespace sdlpp {
         [[nodiscard]] inline expected <void, std::string> rename_path(
             const std::filesystem::path& old_path,
             const std::filesystem::path& new_path) noexcept {
-            if (!SDL_RenamePath(old_path.string().c_str(), new_path.string().c_str())) {
+            if (!SDL_RenamePath(sdlpp::detail::path_to_utf8(old_path).c_str(), sdlpp::detail::path_to_utf8(new_path).c_str())) {
                 return make_unexpectedf(SDL_GetError());
             }
             return {};
@@ -123,7 +124,7 @@ namespace sdlpp {
         [[nodiscard]] inline expected <void, std::string> copy_file(
             const std::filesystem::path& old_path,
             const std::filesystem::path& new_path) noexcept {
-            if (!SDL_CopyFile(old_path.string().c_str(), new_path.string().c_str())) {
+            if (!SDL_CopyFile(sdlpp::detail::path_to_utf8(old_path).c_str(), sdlpp::detail::path_to_utf8(new_path).c_str())) {
                 return make_unexpectedf(SDL_GetError());
             }
             return {};
@@ -132,7 +133,7 @@ namespace sdlpp {
         [[nodiscard]] inline expected <path_info, std::string> get_path_info(
             const std::filesystem::path& path) noexcept {
             SDL_PathInfo info;
-            if (!SDL_GetPathInfo(path.string().c_str(), &info)) {
+            if (!SDL_GetPathInfo(sdlpp::detail::path_to_utf8(path).c_str(), &info)) {
                 return make_unexpectedf(SDL_GetError());
             }
             return path_info::from_sdl(info);
@@ -179,7 +180,7 @@ namespace sdlpp {
 
                     char** paths = paths_.get();
                     for (size_t i = 0; i < count_; ++i) {
-                        paths_vec.emplace_back(paths[i]);
+                        paths_vec.push_back(sdlpp::detail::path_from_utf8(paths[i]));
                     }
 
                     return paths_vec;
@@ -205,13 +206,14 @@ namespace sdlpp {
             glob_flags flags = glob_flags::none) noexcept {
             int count = 0;
             char** paths = SDL_GlobDirectory(
-                path.string().c_str(),
+                sdlpp::detail::path_to_utf8(path).c_str(),
                 pattern.c_str(),
                 static_cast <SDL_GlobFlags>(flags),
                 &count
             );
 
-            if (!paths && count < 0) {
+            // SDL returns NULL on failure, and an allocated (possibly empty) array on success
+            if (!paths) {
                 return make_unexpectedf(SDL_GetError());
             }
 
@@ -232,7 +234,7 @@ namespace sdlpp {
             const std::filesystem::path& path,
             enumerate_callback callback) noexcept {
             if (!SDL_EnumerateDirectory(
-                path.string().c_str(),
+                sdlpp::detail::path_to_utf8(path).c_str(),
                 detail::enumerate_callback_wrapper,
                 &callback)) {
                 return make_unexpectedf(SDL_GetError());

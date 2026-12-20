@@ -13,6 +13,7 @@
 #include <sdlpp/detail/export.hh>
 #include <sdlpp/core/error.hh>
 #include <sdlpp/detail/expected.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <sdlpp/video/window.hh>
 #include <sdlpp/config/properties.hh>
 #include <string>
@@ -101,7 +102,7 @@ namespace sdlpp {
                     result.accepted = true;
                     // Convert file list to paths
                     for (int i = 0; filelist[i] != nullptr; ++i) {
-                        result.paths.emplace_back(filelist[i]);
+                        result.paths.push_back(sdlpp::detail::path_from_utf8(filelist[i]));
                     }
                 } else {
                     result.accepted = false;
@@ -295,7 +296,7 @@ namespace sdlpp {
                 // Set default location
                 if (default_location_) {
                     SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING,
-                                          default_location_->string().c_str());
+                                          sdlpp::detail::path_to_utf8(*default_location_).c_str());
                 }
 
                 // Set default name for save dialogs

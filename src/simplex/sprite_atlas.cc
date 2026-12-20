@@ -1,5 +1,6 @@
 #include <simplex/sprite_atlas.hh>
 #include <sdlpp/image/image.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <algorithm>
 #include <fstream>
 #include <string_view>
@@ -206,7 +207,7 @@ namespace simplex {
 
         std::ifstream file(path, std::ios::binary);
         if (!file) {
-            return sdlpp::make_unexpected("Could not open WGT sprite file: " + path.string());
+            return sdlpp::make_unexpected("Could not open WGT sprite file: " + sdlpp::detail::path_to_utf8(path));
         }
 
         uint16_t version = 0;

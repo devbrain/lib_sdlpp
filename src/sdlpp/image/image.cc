@@ -3,6 +3,7 @@
 //
 
 #include <sdlpp/image/image.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <fstream>
 #include <limits>
 #include <cmath>
@@ -33,7 +34,7 @@ std::vector<std::uint8_t> read_file(const std::filesystem::path& path) {
 expected<surface, std::string> load(const std::filesystem::path& path) {
     auto data = read_file(path);
     if (data.empty()) {
-        return make_unexpectedf("Failed to read file:", path.string());
+        return make_unexpectedf("Failed to read file:", sdlpp::detail::path_to_utf8(path));
     }
 
     return load(data);
@@ -153,7 +154,7 @@ std::optional<std::size_t> image_atlas::find_best_size(int target_size) const {
 expected<image_atlas, std::string> load_atlas(const std::filesystem::path& path) {
     auto data = read_file(path);
     if (data.empty()) {
-        return make_unexpectedf("Failed to read file:", path.string());
+        return make_unexpectedf("Failed to read file:", sdlpp::detail::path_to_utf8(path));
     }
 
     return load_atlas(data);

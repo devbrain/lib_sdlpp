@@ -10,6 +10,7 @@
 #include <sdlpp/detail/pointer.hh>
 #include <sdlpp/core/error.hh>
 #include <sdlpp/detail/expected.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <sdlpp/io/io_common.hh>
 
 #include <cstdint>
@@ -227,7 +228,7 @@ namespace sdlpp {
                 const std::filesystem::path& path,
                 file_mode mode,
                 async_io_queue& queue) noexcept {
-                auto* raw = SDL_AsyncIOFromFile(path.string().c_str(), to_string(mode));
+                auto* raw = SDL_AsyncIOFromFile(sdlpp::detail::path_to_utf8(path).c_str(), to_string(mode));
                 if (!raw) {
                     return make_unexpectedf(get_error());
                 }
@@ -245,7 +246,7 @@ namespace sdlpp {
                 const std::string& filename,
                 file_mode mode,
                 async_io_queue& queue) noexcept {
-                return open_file(std::filesystem::path(filename), mode, queue);
+                return open_file(sdlpp::detail::path_from_utf8(filename), mode, queue);
             }
 
             // Note: SDL3 doesn't have SDL_AsyncIOFromFP, only SDL_AsyncIOFromFile
@@ -454,7 +455,7 @@ namespace sdlpp {
         const std::filesystem::path& path,
         async_io_queue& queue,
         void* userdata = nullptr) noexcept {
-        return SDL_LoadFileAsync(path.string().c_str(), queue.get(), userdata);
+        return SDL_LoadFileAsync(sdlpp::detail::path_to_utf8(path).c_str(), queue.get(), userdata);
     }
 
     /**
@@ -468,7 +469,7 @@ namespace sdlpp {
         const std::string& filename,
         async_io_queue& queue,
         void* userdata = nullptr) noexcept {
-        return load_file_async(std::filesystem::path(filename), queue, userdata);
+        return load_file_async(sdlpp::detail::path_from_utf8(filename), queue, userdata);
     }
 
     /**

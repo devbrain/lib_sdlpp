@@ -15,6 +15,7 @@
 #include <sdlpp/detail/expected.hh>
 #include <sdlpp/detail/type_utils.hh>
 #include <sdlpp/detail/pointer.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <sdlpp/io/iostream.hh>
 
 #include <cstdint>
@@ -1426,7 +1427,7 @@ namespace sdlpp {
      * @return WAV data or error
      */
     [[nodiscard]] inline expected <wav_data, std::string> load_wav(const std::filesystem::path& path) {
-        return load_wav(std::string_view(path.string()));
+        return load_wav(std::string_view(sdlpp::detail::path_to_utf8(path)));
     }
 
 

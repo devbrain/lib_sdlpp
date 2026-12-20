@@ -4,6 +4,7 @@
 
 #include <sdlpp/font/font.hh>
 #include <sdlpp/font/sdl_raster_target.hh>
+#include <sdlpp/detail/utf8_path.hh>
 
 #include <onyx_font/font_factory.hh>
 #include <onyx_font/bitmap_font.hh>
@@ -78,7 +79,7 @@ font& font::operator=(font&&) noexcept = default;
 expected<font, std::string> font::load(const std::filesystem::path& path, std::size_t index) {
     auto data = read_file(path);
     if (data.empty()) {
-        return make_unexpectedf("Failed to read file:", path.string());
+        return make_unexpectedf("Failed to read file:", sdlpp::detail::path_to_utf8(path));
     }
 
     auto result = load(data, index);
@@ -432,7 +433,7 @@ std::vector<std::string> supported_formats() {
 expected<onyx_font::container_info, std::string> analyze(const std::filesystem::path& path) {
     auto data = read_file(path);
     if (data.empty()) {
-        return make_unexpectedf("Failed to read file:", path.string());
+        return make_unexpectedf("Failed to read file:", sdlpp::detail::path_to_utf8(path));
     }
 
     return onyx_font::font_factory::analyze(data);

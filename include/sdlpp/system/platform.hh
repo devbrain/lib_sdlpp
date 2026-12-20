@@ -10,6 +10,7 @@
 
 #include <sdlpp/core/sdl.hh>
 #include <sdlpp/detail/export.hh>
+#include <sdlpp/detail/utf8_path.hh>
 #include <sdlpp/system/power_state.hh>
 #include <string>
 #include <string_view>
@@ -325,7 +326,7 @@ namespace sdlpp {
          */
         [[nodiscard]] inline std::filesystem::path get_base_path() noexcept {
             const char* path = SDL_GetBasePath();
-            return path ? std::filesystem::path(path) : std::filesystem::path{};
+            return path ? sdlpp::detail::path_from_utf8(path) : std::filesystem::path{};
         }
 
         /**
@@ -339,7 +340,7 @@ namespace sdlpp {
                                                                  const std::string& app) noexcept {
             char* path = SDL_GetPrefPath(org.c_str(), app.c_str());
             if (!path) return {};
-            std::filesystem::path result(path);
+            std::filesystem::path result = sdlpp::detail::path_from_utf8(path);
             SDL_free(path);
             return result;
         }
@@ -351,7 +352,7 @@ namespace sdlpp {
          */
         [[nodiscard]] inline std::filesystem::path get_user_folder(folder_type folder) noexcept {
             const char* path = SDL_GetUserFolder(static_cast <SDL_Folder>(folder));
-            return path ? std::filesystem::path(path) : std::filesystem::path{};
+            return path ? sdlpp::detail::path_from_utf8(path) : std::filesystem::path{};
         }
 
         // Convenience functions for common folders
@@ -468,7 +469,7 @@ namespace sdlpp {
      */
     [[nodiscard]] inline std::filesystem::path get_internal_storage_path() noexcept {
         const char* path = SDL_GetAndroidInternalStoragePath();
-        return path ? std::filesystem::path(path) : std::filesystem::path{};
+        return path ? sdlpp::detail::path_from_utf8(path) : std::filesystem::path{};
     }
 
     /**
@@ -477,7 +478,7 @@ namespace sdlpp {
      */
     [[nodiscard]] inline std::filesystem::path get_external_storage_path() noexcept {
         const char* path = SDL_GetAndroidExternalStoragePath();
-        return path ? std::filesystem::path(path) : std::filesystem::path{};
+        return path ? sdlpp::detail::path_from_utf8(path) : std::filesystem::path{};
     }
 
     /**
@@ -486,7 +487,7 @@ namespace sdlpp {
      */
     [[nodiscard]] inline std::filesystem::path get_cache_path() noexcept {
         const char* path = SDL_GetAndroidCachePath();
-        return path ? std::filesystem::path(path) : std::filesystem::path{};
+        return path ? sdlpp::detail::path_from_utf8(path) : std::filesystem::path{};
     }
 
     /**
