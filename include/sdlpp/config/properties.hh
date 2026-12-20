@@ -71,7 +71,8 @@ namespace sdlpp {
      * @brief RAII wrapper for SDL properties
      *
      * This class provides a safe, type-rich interface to SDL's properties system.
-     * Properties are automatically destroyed when the object goes out of scope.
+     * Properties are automatically destroyed when the object goes out of scope, except a
+     * borrowed group (get_global()), which SDL owns.
      *
      * Example usage:
      * @code
@@ -89,6 +90,13 @@ namespace sdlpp {
     class properties {
         private:
             SDL_PropertiesID id;
+            bool owned; ///< false for a group SDL owns (get_global()): never destroyed here
+
+            struct borrowed_tag {};
+
+            properties(SDL_PropertiesID props_id, borrowed_tag)
+                : id(props_id), owned(false) {
+            }
 
             // Storage for cleanup callbacks
             struct cleanup_data {
@@ -109,7 +117,7 @@ namespace sdlpp {
              * @brief Default constructor - creates empty properties
              */
             properties()
-                : id(0) {
+                : id(0), owned(true) {
             }
 
             /**
@@ -117,14 +125,14 @@ namespace sdlpp {
              * @param props_id Existing SDL_PropertiesID (takes ownership)
              */
             explicit properties(SDL_PropertiesID props_id)
-                : id(props_id) {
+                : id(props_id), owned(true) {
             }
 
             /**
              * @brief Move constructor
              */
             properties(properties&& other) noexcept
-                : id(other.id) {
+                : id(other.id), owned(other.owned) {
                 other.id = 0;
             }
 
@@ -133,10 +141,11 @@ namespace sdlpp {
              */
             properties& operator=(properties&& other) noexcept {
                 if (this != &other) {
-                    if (id != 0) {
+                    if (id != 0 && owned) {
                         SDL_DestroyProperties(id);
                     }
                     id = other.id;
+                    owned = other.owned;
                     other.id = 0;
                 }
                 return *this;
@@ -146,7 +155,7 @@ namespace sdlpp {
              * @brief Destructor
              */
             ~properties() {
-                if (id != 0) {
+                if (id != 0 && owned) {
                     SDL_DestroyProperties(id);
                 }
             }
@@ -492,8 +501,8 @@ namespace sdlpp {
              * @return Global properties (not owned, do not destroy)
              */
             [[nodiscard]] static properties get_global() {
-                // Global properties should not be destroyed, so we create a non-owning wrapper
-                return properties(SDL_GetGlobalProperties());
+                // SDL owns the global group: the wrapper borrows it and never destroys it
+                return properties(SDL_GetGlobalProperties(), borrowed_tag{});
             }
     };
 

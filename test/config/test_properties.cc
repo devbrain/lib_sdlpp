@@ -338,6 +338,49 @@ TEST_SUITE("properties") {
         // Clean up
         CHECK(global.clear("test_global"));
     }
+
+    TEST_CASE("the global group outlives its wrappers") {
+        const SDL_PropertiesID sdl_global = SDL_GetGlobalProperties();
+        REQUIRE(sdl_global != 0);
+
+        {
+            auto global = properties::get_global();
+            CHECK(global.get_id() == sdl_global);
+        }
+        CHECK(SDL_SetStringProperty(sdl_global, "survives_destruction", "yes"));
+
+        {
+            auto global = properties::get_global();
+            properties moved(std::move(global));
+            CHECK(moved.get_id() == sdl_global);
+        }
+        CHECK(SDL_SetStringProperty(sdl_global, "survives_move", "yes"));
+
+        {
+            auto owned = properties::create();
+            REQUIRE(owned.has_value());
+            properties target = std::move(*owned);
+            target = properties::get_global();
+            CHECK(target.get_id() == sdl_global);
+        }
+        CHECK(SDL_SetStringProperty(sdl_global, "survives_move_assignment", "yes"));
+
+        {
+            auto global = properties::get_global();
+            auto owned = properties::create();
+            REQUIRE(owned.has_value());
+            const SDL_PropertiesID owned_id = owned->get_id();
+            global = std::move(*owned);
+            CHECK(global.get_id() == owned_id);
+        }
+        CHECK(SDL_SetStringProperty(sdl_global, "survives_being_replaced", "yes"));
+
+        CHECK(SDL_GetGlobalProperties() == sdl_global);
+        CHECK(SDL_ClearProperty(sdl_global, "survives_destruction"));
+        CHECK(SDL_ClearProperty(sdl_global, "survives_move"));
+        CHECK(SDL_ClearProperty(sdl_global, "survives_move_assignment"));
+        CHECK(SDL_ClearProperty(sdl_global, "survives_being_replaced"));
+    }
     
     TEST_CASE("move semantics") {
         auto props1_result = properties::create();
