@@ -64,6 +64,9 @@ TEST_SUITE("color") {
     }
     
     TEST_CASE("color type conversion") {
+        static_assert(!std::is_convertible_v <fcolor, color>, "the conversions are explicit");
+        static_assert(!std::is_convertible_v <color, fcolor>);
+
         SUBCASE("fcolor to color") {
             fcolor fc(0.5f, 0.75f, 1.0f, 0.25f);
             color c(fc);
@@ -106,6 +109,7 @@ TEST_SUITE("color") {
             
             fcolor white(1.0f, 1.0f, 1.0f);
             CHECK(white.luminance() == doctest::Approx(1.0f));
+            CHECK(colors::white.luminance() == 255);
         }
         
         SUBCASE("to grayscale") {
@@ -116,6 +120,8 @@ TEST_SUITE("color") {
             CHECK(gray.g == lum);
             CHECK(gray.b == lum);
             CHECK(gray.a == c.a); // Alpha preserved
+            CHECK(colors::lime_green.to_grayscale() == color{160, 160, 160}); // 160.86, truncated
+            CHECK(color{10, 20, 30, 77}.to_grayscale().a == 77);
         }
         
         SUBCASE("adjust brightness") {
@@ -153,6 +159,7 @@ TEST_SUITE("color") {
             CHECK(fpremul.g == 0.3f);
             CHECK(fpremul.b == 0.2f);
             CHECK(fpremul.a == 0.5f);
+            CHECK(colors::white.premultiply() == colors::white);
         }
         
         SUBCASE("mix/lerp colors") {
@@ -174,6 +181,10 @@ TEST_SUITE("color") {
             CHECK(lerped.r == 191);
             CHECK(lerped.g == 191);
             CHECK(lerped.b == 191);
+            CHECK(colors::black.mix(colors::white, 0.5f) == color{127, 127, 127}); // alpha stays 255
+            CHECK(lerp(colors::black, colors::white, 0.0f) == colors::black);
+            CHECK(lerp(colors::black, colors::white, 1.0f) == colors::white);
+            CHECK(lerp(colors::transparent, colors::black, 0.5f).a == 127); // alpha mixes too
         }
         
         SUBCASE("color addition") {
@@ -191,6 +202,8 @@ TEST_SUITE("color") {
             CHECK(clamped.r == 255);
             CHECK(clamped.g == 255);
             CHECK(clamped.b == 255);
+            CHECK((color{0, 0, 0, 100} + color{0, 0, 0, 100}).a == 200);
+            CHECK(color{200, 10, 0, 255} + color{100, 10, 0, 255} == color{255, 20, 0, 255}); // alpha too
         }
         
         SUBCASE("scalar multiplication") {
@@ -199,6 +212,8 @@ TEST_SUITE("color") {
             CHECK(doubled.r == 200);
             CHECK(doubled.g == 100);
             CHECK(doubled.b == 50);
+            CHECK(color{100, 200, 50, 80} * 0.5f == color{50, 100, 25, 80}); // alpha untouched
+            CHECK(color{100, 200, 50, 80} * 2.0f == color{200, 255, 100, 80});
         }
     }
     
@@ -212,6 +227,11 @@ TEST_SUITE("color") {
             CHECK(blended.g == 0);
             CHECK((blended.b >= 126 && blended.b <= 127));  // Half blue (rounding)
             CHECK(blended.a == 255);  // Result is opaque
+        }
+
+        SUBCASE("an opaque source covers; a transparent one leaves the destination") {
+            CHECK(alpha_blend(colors::white, colors::black) == colors::white);
+            CHECK(alpha_blend(colors::transparent, colors::red) == colors::red);
         }
         
         SUBCASE("float alpha blend") {
@@ -264,6 +284,7 @@ TEST_SUITE("color") {
             CHECK(colors::f::white == fcolor(1.0f, 1.0f, 1.0f));
             CHECK(colors::f::red == fcolor(1.0f, 0.0f, 0.0f));
             CHECK(colors::f::transparent == fcolor(0.0f, 0.0f, 0.0f, 0.0f));
+            CHECK(colors::f::gray == fcolor(0.5f, 0.5f, 0.5f));
         }
     }
     
