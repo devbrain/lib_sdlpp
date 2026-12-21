@@ -1,5 +1,7 @@
 #include <sdlpp/io/filesystem.hh>
 
+#include "pref_organization.hh"
+
 #include <doctest/doctest.h>
 
 #include <filesystem>
@@ -21,18 +23,12 @@ TEST_SUITE("filesystem") {
     }
 
     TEST_CASE("get_pref_path") {
-        auto result = sdlpp::filesystem::get_pref_path("TestOrg", "TestApp");
+        const sdlpp::test::pref_organization org;
+        auto result = sdlpp::filesystem::get_pref_path(org.name(), "TestApp");
         CHECK(result.has_value());
         if (result) {
             CHECK(fs::exists(*result));
             CHECK(fs::is_directory(*result));
-            
-            // Cleanup
-            std::error_code ec;
-            fs::remove_all(*result, ec);
-            if (ec) {
-                MESSAGE("Failed to remove pref path: ", ec.message());
-            }
         }
     }
 

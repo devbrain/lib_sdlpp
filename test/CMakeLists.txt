@@ -121,6 +121,9 @@ target_link_libraries(sdlpp_unittest
         doctest::doctest
 )
 
+# Helpers shared by the tests (pref_organization.hh)
+target_include_directories(sdlpp_unittest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
 # Apply warning flags
 target_compile_options(sdlpp_unittest PRIVATE ${SDLPP_WARNING_FLAGS})
 

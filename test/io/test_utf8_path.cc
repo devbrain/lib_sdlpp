@@ -8,6 +8,8 @@
 #include <sdlpp/system/platform.hh>
 #include <sdlpp/system/shared_object.hh>
 
+#include "pref_organization.hh"
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -128,17 +130,15 @@ TEST_SUITE("utf8 paths") {
         }
 
         SUBCASE("a folder SDL makes and names") {
-            auto pref = sdlpp::filesystem::get_pref_path("sdlpp_test", as_utf8(app_text));
+            const sdlpp::test::pref_organization org;
+            auto pref = sdlpp::filesystem::get_pref_path(org.name(), as_utf8(app_text));
             REQUIRE(pref.has_value());
             CHECK(std::filesystem::is_directory(*pref));
             CHECK(pref->parent_path().filename() == std::filesystem::path(app_text));
 
             const std::filesystem::path same = sdlpp::directories::get_pref_path(
-                "sdlpp_test", as_utf8(app_text));
+                org.name(), as_utf8(app_text));
             CHECK(same == *pref);
-
-            std::error_code ec;
-            std::filesystem::remove(*pref, ec);
         }
     }
 

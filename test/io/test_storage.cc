@@ -2,6 +2,8 @@
 #include <sdlpp/io/storage.hh>
 #include <sdlpp/core/core.hh>
 
+#include "pref_organization.hh"
+
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -302,7 +304,8 @@ TEST_SUITE("storage") {
         REQUIRE(init);
         
         // Try to open user storage
-        auto storage_result = storage::open_user("sdlpp_test", "storage_test");
+        const sdlpp::test::pref_organization org;
+        auto storage_result = storage::open_user(org.name(), "storage_test");
         
         if (storage_result.has_value()) {
             auto& stor = storage_result.value();
@@ -449,14 +452,15 @@ TEST_SUITE("storage") {
         }
 
         SUBCASE("user storage names") {
-            const std::string org_backing = "sdlpp_testX";
+            const sdlpp::test::pref_organization org;
+            const std::string org_backing = org.name() + "X";
             const std::string app_backing = "storage_testX";
             auto viewed = storage::open_user(view_of(org_backing), view_of(app_backing));
             REQUIRE(viewed.has_value());
             REQUIRE(viewed->is_ready());
             REQUIRE(viewed->write_file("view_probe.txt", std::string_view("probe")));
 
-            auto named = storage::open_user("sdlpp_test", "storage_test");
+            auto named = storage::open_user(org.name(), "storage_test");
             REQUIRE(named.has_value());
             REQUIRE(named->is_ready());
             CHECK(named->is_file("view_probe.txt"));

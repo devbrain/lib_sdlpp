@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 #include <sdlpp/system/platform.hh>
 
+#include "pref_organization.hh"
+
 TEST_SUITE("platform") {
     TEST_CASE("platform detection") {
         SUBCASE("get_platform returns non-empty string") {
@@ -134,7 +136,8 @@ TEST_SUITE("platform") {
         }
         
         SUBCASE("pref path") {
-            auto pref = sdlpp::directories::get_pref_path("TestOrg", "TestApp");
+            const sdlpp::test::pref_organization org;
+            auto pref = sdlpp::directories::get_pref_path(org.name(), "TestApp");
             // Pref path should not be empty and should end with separator
             if (!pref.empty()) {
                 auto pref_str = pref.string();
