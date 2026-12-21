@@ -3,6 +3,7 @@
 //
 
 #include <sdlpp/app/game_application.hh>
+#include <failsafe/logger.hh>
 
 namespace sdlpp {
     namespace {
