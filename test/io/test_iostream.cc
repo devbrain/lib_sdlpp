@@ -7,6 +7,9 @@
 #include <cstring>
 #include <sstream>
 #include <fstream>
+#include <stdexcept>
+#include <streambuf>
+#include <string>
 
 #include "sdlpp/io/iostream.hh"
 
@@ -430,6 +433,160 @@ TEST_SUITE("iostream") {
         }
     }
     
+    // A stream buffer whose device has failed: every read throws.
+    class failing_buffer : public std::streambuf {
+        protected:
+            int_type underflow() override {
+                throw std::runtime_error("the disk is gone");
+            }
+    };
+
+    TEST_CASE("std::istream: a read that reaches the end leaves tell, size and seek working") {
+        std::istringstream iss("abc");
+        auto stream_result = from_istream(iss);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        std::vector<char> buffer(8);
+        auto read_result = stream.read(buffer.data(), buffer.size());
+        REQUIRE(read_result.has_value());
+        CHECK(*read_result == 3);
+        CHECK(stream.get_status() == io_status::eof);
+
+        auto pos = stream.tell();
+        REQUIRE(pos.has_value());
+        CHECK(*pos == 3);
+        auto size = stream.size();
+        REQUIRE(size.has_value());
+        CHECK(*size == 3);
+        auto seek_result = stream.seek(0, io_seek_pos::set);
+        REQUIRE(seek_result.has_value());
+        CHECK(*seek_result == 0);
+
+        read_result = stream.read(buffer.data(), 3);
+        REQUIRE(read_result.has_value());
+        CHECK(*read_result == 3);
+        CHECK(std::string(buffer.data(), 3) == "abc");
+        // The std::istream's state is its owner's: the SDL calls leave it as it was
+        CHECK(iss.rdstate() == std::ios::goodbit);
+    }
+
+    TEST_CASE("std::istream: the stream's own end-of-file state does not stop the SDL stream") {
+        std::istringstream iss("abc");
+        std::vector<char> buffer(8);
+        iss.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));   // eofbit and failbit
+        REQUIRE(iss.fail());
+
+        auto stream_result = from_istream(iss);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        auto seek_result = stream.seek(1, io_seek_pos::set);
+        REQUIRE(seek_result.has_value());
+        CHECK(*seek_result == 1);
+        auto read_result = stream.read(buffer.data(), 2);
+        REQUIRE(read_result.has_value());
+        CHECK(*read_result == 2);
+        CHECK(std::string(buffer.data(), 2) == "bc");
+        CHECK(iss.rdstate() == (std::ios::eofbit | std::ios::failbit));
+    }
+
+    TEST_CASE("std::istream: the stream's exceptions() mask does not throw through SDL") {
+        std::istringstream iss("abc");
+        iss.exceptions(std::ios::eofbit | std::ios::failbit | std::ios::badbit);
+        auto stream_result = from_istream(iss);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        std::vector<char> buffer(8);
+        auto read_result = stream.read(buffer.data(), buffer.size());   // reaches the end
+        REQUIRE(read_result.has_value());
+        CHECK(*read_result == 3);
+        CHECK_FALSE(stream.seek(100, io_seek_pos::set).has_value());    // the buffer refuses it
+        auto seek_result = stream.seek(0, io_seek_pos::set);
+        REQUIRE(seek_result.has_value());
+        CHECK(*seek_result == 0);
+    }
+
+    TEST_CASE("std::istream: a broken stream fails every call") {
+        std::istringstream iss("abc");
+        iss.setstate(std::ios::badbit);
+        auto stream_result = from_istream(iss);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        char c = 0;
+        auto read_result = stream.read(&c, 1);
+        REQUIRE_FALSE(read_result.has_value());
+        CHECK(read_result.error().find("badbit") != std::string::npos);
+        CHECK_FALSE(stream.seek(0, io_seek_pos::set).has_value());
+        CHECK_FALSE(stream.size().has_value());
+    }
+
+    TEST_CASE("std::istream: an exception from the stream's buffer becomes SDL's error") {
+        failing_buffer failing;
+        std::istream is(&failing);
+        auto stream_result = from_istream(is);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        char c = 0;
+        auto read_result = stream.read(&c, 1);
+        REQUIRE_FALSE(read_result.has_value());
+        CHECK(read_result.error().find("the disk is gone") != std::string::npos);
+    }
+
+    TEST_CASE("std::ostream: a seek that fails leaves writing working") {
+        std::ostringstream oss;
+        auto stream_result = from_ostream(oss);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        CHECK_FALSE(stream.seek(100, io_seek_pos::set).has_value());
+        auto write_result = stream.write("xyz", 3);
+        REQUIRE(write_result.has_value());
+        CHECK(*write_result == 3);
+        CHECK(oss.str() == "xyz");
+        auto size = stream.size();
+        REQUIRE(size.has_value());
+        CHECK(*size == 3);
+        CHECK(oss.rdstate() == std::ios::goodbit);
+    }
+
+    TEST_CASE("std::ostream: the stream's exceptions() mask does not throw through SDL") {
+        std::ostringstream oss;
+        oss.exceptions(std::ios::failbit | std::ios::badbit);
+        auto stream_result = from_ostream(oss);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        CHECK_FALSE(stream.seek(100, io_seek_pos::set).has_value());
+        auto write_result = stream.write("xyz", 3);
+        REQUIRE(write_result.has_value());
+        CHECK(*write_result == 3);
+        CHECK(stream.flush().has_value());
+        CHECK(oss.str() == "xyz");
+    }
+
+    TEST_CASE("std::iostream: a read that reaches the end leaves seek and write working") {
+        std::stringstream ss("abc");
+        auto stream_result = from_iostream(ss);
+        REQUIRE(stream_result.has_value());
+        auto& stream = stream_result.value();
+
+        std::vector<char> buffer(8);
+        auto read_result = stream.read(buffer.data(), buffer.size());
+        REQUIRE(read_result.has_value());
+        CHECK(*read_result == 3);
+        auto seek_result = stream.seek(0, io_seek_pos::set);
+        REQUIRE(seek_result.has_value());
+        CHECK(*seek_result == 0);
+        auto write_result = stream.write("X", 1);
+        REQUIRE(write_result.has_value());
+        CHECK(*write_result == 1);
+        CHECK(ss.str() == "Xbc");
+    }
+
     TEST_CASE("C++ stream lifetime") {
         // Test that SDL IOStream doesn't own the C++ stream
         iostream sdl_stream;

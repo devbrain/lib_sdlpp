@@ -24,8 +24,11 @@
 #include <vector>
 #include <span>
 #include <memory>
+#include <exception>
+#include <ios>
 #include <istream>
 #include <ostream>
+#include <streambuf>
 #include <filesystem>
 
 namespace sdlpp {
@@ -410,69 +413,133 @@ namespace sdlpp {
 
     /**
      * @brief Implementation details for C++ stream integration
+     *
+     * The adapters read, write and seek the stream's std::streambuf, not the stream. An SDL
+     * stream's calls each report their own outcome, while a std stream's state is sticky: a read
+     * that reaches the end sets failbit, and from then on the stream ignores seekg, seekp and
+     * reads, and tellg and tellp answer -1, until its owner calls clear(). The buffer keeps no
+     * such state, and it does not throw for the stream's exceptions() mask. The stream's state is
+     * left as its owner set it; badbit (the buffer itself failed, or there is none) fails every
+     * call. An exception a buffer throws becomes SDL's error: it must not unwind through SDL's C
+     * code.
      */
     namespace detail {
+        inline void set_status(SDL_IOStatus* status, SDL_IOStatus value) noexcept {
+            if (status) {
+                *status = value;
+            }
+        }
+
+        /// @brief The buffer under @p stream, or nullptr, with SDL's error set, when the stream is
+        ///        broken (badbit).
+        inline std::streambuf* buffer_of(const std::ios& stream) noexcept {
+            std::streambuf* buffer = stream.rdbuf();
+            if (stream.bad() || !buffer) {
+                (void)set_error("C++ stream: the stream is broken (badbit)");
+                return nullptr;
+            }
+            return buffer;
+        }
+
+        /// @brief Makes the exception being handled SDL's error. Call it from a catch block.
+        inline void report_exception() noexcept {
+            try {
+                throw;
+            } catch (const std::exception& e) {
+                (void)set_error("C++ stream:", e.what());
+            } catch (...) {
+                (void)set_error("C++ stream: unknown exception");
+            }
+        }
+
+        /// @brief Moves the @p which position of @p stream's buffer: the new position, or -1.
+        inline Sint64 buffer_seek(const std::ios& stream, Sint64 offset, SDL_IOWhence whence,
+                                  std::ios::openmode which) noexcept {
+            std::ios::seekdir dir;
+            switch (whence) {
+                case SDL_IO_SEEK_SET: dir = std::ios::beg;
+                    break;
+                case SDL_IO_SEEK_CUR: dir = std::ios::cur;
+                    break;
+                case SDL_IO_SEEK_END: dir = std::ios::end;
+                    break;
+                default: return -1;
+            }
+            std::streambuf* buffer = buffer_of(stream);
+            if (!buffer) {
+                return -1;
+            }
+            try {
+                return static_cast <std::streamoff>(buffer->pubseekoff(offset, dir, which));
+            } catch (...) {
+                report_exception();
+                return -1;
+            }
+        }
+
+        /// @brief The size of @p stream's data, its @p which position kept; -1 when it cannot seek.
+        inline Sint64 buffer_size(const std::ios& stream, std::ios::openmode which) noexcept {
+            std::streambuf* buffer = buffer_of(stream);
+            if (!buffer) {
+                return -1;
+            }
+            try {
+                const std::streampos failed(std::streamoff(-1));
+                const std::streampos current = buffer->pubseekoff(0, std::ios::cur, which);
+                if (current == failed) {
+                    return -1;
+                }
+                const std::streampos end = buffer->pubseekoff(0, std::ios::end, which);
+                if (buffer->pubseekpos(current, which) == failed || end == failed) {
+                    return -1;
+                }
+                return static_cast <std::streamoff>(end);
+            } catch (...) {
+                report_exception();
+                return -1;
+            }
+        }
+
         /**
          * @brief SDL_IOStreamInterface implementation for std::istream
          */
         struct istream_interface {
             static Sint64 size(void* userdata) {
-                auto* stream = static_cast <std::istream*>(userdata);
-                auto current = stream->tellg();
-                stream->seekg(0, std::ios::end);
-                auto size = stream->tellg();
-                stream->seekg(current);
-                return size;
+                return buffer_size(*static_cast <std::istream*>(userdata), std::ios::in);
             }
 
             static Sint64 seek(void* userdata, Sint64 offset, SDL_IOWhence whence) {
-                auto* stream = static_cast <std::istream*>(userdata);
-                std::ios::seekdir dir;
-                switch (whence) {
-                    case SDL_IO_SEEK_SET: dir = std::ios::beg;
-                        break;
-                    case SDL_IO_SEEK_CUR: dir = std::ios::cur;
-                        break;
-                    case SDL_IO_SEEK_END: dir = std::ios::end;
-                        break;
-                    default: return -1;
-                }
-                stream->seekg(offset, dir);
-                return stream->fail() ? -1 : static_cast <Sint64>(stream->tellg());
+                return buffer_seek(*static_cast <std::istream*>(userdata), offset, whence, std::ios::in);
             }
 
             static size_t read(void* userdata, void* ptr, size_t size, SDL_IOStatus* status) {
-                auto* stream = static_cast <std::istream*>(userdata);
-                stream->read(static_cast <char*>(ptr), static_cast <std::streamsize>(size));
-                auto bytes_read = stream->gcount();
-
-                if (status) {
-                    if (stream->eof()) {
-                        *status = SDL_IO_STATUS_EOF;
-                    } else if (stream->fail()) {
-                        *status = SDL_IO_STATUS_ERROR;
-                    } else {
-                        *status = SDL_IO_STATUS_READY;
-                    }
+                std::streambuf* buffer = buffer_of(*static_cast <std::istream*>(userdata));
+                if (!buffer) {
+                    set_status(status, SDL_IO_STATUS_ERROR);
+                    return 0;
                 }
-
-                return static_cast <size_t>(bytes_read);
+                try {
+                    const std::streamsize wanted = static_cast <std::streamsize>(size);
+                    const std::streamsize got = buffer->sgetn(static_cast <char*>(ptr), wanted);
+                    set_status(status, got < wanted ? SDL_IO_STATUS_EOF : SDL_IO_STATUS_READY);
+                    return static_cast <size_t>(got);
+                } catch (...) {
+                    report_exception();
+                    set_status(status, SDL_IO_STATUS_ERROR);
+                    return 0;
+                }
             }
 
             static size_t write([[maybe_unused]] void* userdata, [[maybe_unused]] const void* ptr,
                                 [[maybe_unused]] size_t size, SDL_IOStatus* status) {
                 // std::istream is read-only
-                if (status) {
-                    *status = SDL_IO_STATUS_READONLY;
-                }
+                set_status(status, SDL_IO_STATUS_READONLY);
                 return 0;
             }
 
             static bool flush([[maybe_unused]] void* userdata, SDL_IOStatus* status) {
                 // No-op for input streams
-                if (status) {
-                    *status = SDL_IO_STATUS_READY;
-                }
+                set_status(status, SDL_IO_STATUS_READY);
                 return true;
             }
 
@@ -487,63 +554,53 @@ namespace sdlpp {
          */
         struct ostream_interface {
             static Sint64 size(void* userdata) {
-                auto* stream = static_cast <std::ostream*>(userdata);
-                auto current = stream->tellp();
-                stream->seekp(0, std::ios::end);
-                auto size = stream->tellp();
-                stream->seekp(current);
-                return size;
+                return buffer_size(*static_cast <std::ostream*>(userdata), std::ios::out);
             }
 
             static Sint64 seek(void* userdata, Sint64 offset, SDL_IOWhence whence) {
-                auto* stream = static_cast <std::ostream*>(userdata);
-                std::ios::seekdir dir;
-                switch (whence) {
-                    case SDL_IO_SEEK_SET: dir = std::ios::beg;
-                        break;
-                    case SDL_IO_SEEK_CUR: dir = std::ios::cur;
-                        break;
-                    case SDL_IO_SEEK_END: dir = std::ios::end;
-                        break;
-                    default: return -1;
-                }
-                stream->seekp(offset, dir);
-                return stream->fail() ? -1 : static_cast <Sint64>(stream->tellp());
+                return buffer_seek(*static_cast <std::ostream*>(userdata), offset, whence, std::ios::out);
             }
 
             static size_t read([[maybe_unused]] void* userdata, [[maybe_unused]] void* ptr,
                                [[maybe_unused]] size_t size, SDL_IOStatus* status) {
                 // std::ostream is write-only
-                if (status) {
-                    *status = SDL_IO_STATUS_WRITEONLY;
-                }
+                set_status(status, SDL_IO_STATUS_WRITEONLY);
                 return 0;
             }
 
             static size_t write(void* userdata, const void* ptr, size_t size, SDL_IOStatus* status) {
-                auto* stream = static_cast <std::ostream*>(userdata);
-                stream->write(static_cast <const char*>(ptr), static_cast <std::streamsize>(size));
-
-                if (status) {
-                    if (stream->fail()) {
-                        *status = SDL_IO_STATUS_ERROR;
-                    } else {
-                        *status = SDL_IO_STATUS_READY;
-                    }
+                std::streambuf* buffer = buffer_of(*static_cast <std::ostream*>(userdata));
+                if (!buffer) {
+                    set_status(status, SDL_IO_STATUS_ERROR);
+                    return 0;
                 }
-
-                return stream->good() ? size : 0;
+                try {
+                    const std::streamsize wanted = static_cast <std::streamsize>(size);
+                    const std::streamsize put = buffer->sputn(static_cast <const char*>(ptr), wanted);
+                    set_status(status, put < wanted ? SDL_IO_STATUS_ERROR : SDL_IO_STATUS_READY);
+                    return static_cast <size_t>(put);
+                } catch (...) {
+                    report_exception();
+                    set_status(status, SDL_IO_STATUS_ERROR);
+                    return 0;
+                }
             }
 
             static bool flush(void* userdata, SDL_IOStatus* status) {
-                auto* stream = static_cast <std::ostream*>(userdata);
-                stream->flush();
-
-                if (status) {
-                    *status = stream->fail() ? SDL_IO_STATUS_ERROR : SDL_IO_STATUS_READY;
+                std::streambuf* buffer = buffer_of(*static_cast <std::ostream*>(userdata));
+                if (!buffer) {
+                    set_status(status, SDL_IO_STATUS_ERROR);
+                    return false;
                 }
-
-                return !stream->fail();
+                try {
+                    const bool flushed = buffer->pubsync() != -1;
+                    set_status(status, flushed ? SDL_IO_STATUS_READY : SDL_IO_STATUS_ERROR);
+                    return flushed;
+                } catch (...) {
+                    report_exception();
+                    set_status(status, SDL_IO_STATUS_ERROR);
+                    return false;
+                }
             }
 
             static bool close([[maybe_unused]] void* userdata) {
@@ -650,39 +707,39 @@ namespace sdlpp {
      * @note The stream is not owned by the SDL_IOStream and won't be closed when the SDL_IOStream is destroyed
      */
     inline expected <iostream, std::string> from_iostream(std::iostream& stream) {
-        // For bidirectional streams, we need a combined interface
+        // For bidirectional streams, we need a combined interface. userdata is the std::iostream:
+        // the istream and ostream adapters get its std::istream and std::ostream parts, converted
+        // here, never the iostream's address as one of them (the ostream part is elsewhere).
         struct iostream_interface {
-            static Sint64 size(void* userdata) {
-                return detail::istream_interface::size(userdata);
+            static std::istream* input(void* userdata) {
+                return static_cast <std::iostream*>(userdata);
             }
 
+            static std::ostream* output(void* userdata) {
+                return static_cast <std::iostream*>(userdata);
+            }
+
+            static Sint64 size(void* userdata) {
+                return detail::istream_interface::size(input(userdata));
+            }
+
+            // Both of the buffer's positions move, as seekg and seekp move them.
             static Sint64 seek(void* userdata, Sint64 offset, SDL_IOWhence whence) {
-                auto* stream = static_cast <std::iostream*>(userdata);
-                std::ios::seekdir dir;
-                switch (whence) {
-                    case SDL_IO_SEEK_SET: dir = std::ios::beg;
-                        break;
-                    case SDL_IO_SEEK_CUR: dir = std::ios::cur;
-                        break;
-                    case SDL_IO_SEEK_END: dir = std::ios::end;
-                        break;
-                    default: return -1;
-                }
-                stream->seekg(offset, dir);
-                stream->seekp(offset, dir);
-                return stream->fail() ? -1 : static_cast <Sint64>(stream->tellg());
+                const Sint64 get = detail::buffer_seek(*input(userdata), offset, whence, std::ios::in);
+                const Sint64 put = detail::buffer_seek(*output(userdata), offset, whence, std::ios::out);
+                return put < 0 ? -1 : get;
             }
 
             static size_t read(void* userdata, void* ptr, size_t num_bytes, SDL_IOStatus* status) {
-                return detail::istream_interface::read(userdata, ptr, num_bytes, status);
+                return detail::istream_interface::read(input(userdata), ptr, num_bytes, status);
             }
 
             static size_t write(void* userdata, const void* ptr, size_t num_bytes, SDL_IOStatus* status) {
-                return detail::ostream_interface::write(userdata, ptr, num_bytes, status);
+                return detail::ostream_interface::write(output(userdata), ptr, num_bytes, status);
             }
 
             static bool flush(void* userdata, SDL_IOStatus* status) {
-                return detail::ostream_interface::flush(userdata, status);
+                return detail::ostream_interface::flush(output(userdata), status);
             }
 
             static bool close([[maybe_unused]] void* userdata) {
