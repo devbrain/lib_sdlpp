@@ -245,19 +245,6 @@ namespace sdlpp {
         [[nodiscard]] bool is_fullscreen() const;
 
         /**
-         * @brief Set fullscreen mode
-         * @param fullscreen true for fullscreen, false for windowed
-         * @return true on success
-         */
-        bool set_fullscreen(bool fullscreen);
-
-        /**
-         * @brief Toggle fullscreen mode
-         * @return true on success
-         */
-        bool toggle_fullscreen();
-
-        /**
          * @brief Get the window
          * @return Reference to the window
          */

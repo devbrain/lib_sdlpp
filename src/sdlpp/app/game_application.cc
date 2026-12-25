@@ -86,15 +86,6 @@ namespace sdlpp {
         return window_.is_fullscreen();
     }
 
-    bool game_application::set_fullscreen(bool fullscreen) {
-        auto mode = fullscreen ? fullscreen_mode::fullscreen : fullscreen_mode::windowed;
-        return window_.set_fullscreen(mode).has_value();
-    }
-
-    bool game_application::toggle_fullscreen() {
-        return set_fullscreen(!is_fullscreen());
-    }
-
     window& game_application::get_window() { return window_; }
 
     const window& game_application::get_window() const { return window_; }
