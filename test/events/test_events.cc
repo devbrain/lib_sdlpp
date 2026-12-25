@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include <optional>
 #include <sdlpp/events/events.hh>
 #include <sdlpp/core/core.hh>
 #include <cstring>
@@ -130,6 +131,41 @@ TEST_SUITE("events") {
         CHECK(event.timestamp() == 12345);
     }
     
+    TEST_CASE("event from a user_event: its type, window, code and data, and the queue keeps them") {
+        auto ids = sdlpp::event_registry::register_events(1);
+        REQUIRE(ids.has_value());
+        int payload = 0;
+        const sdlpp::user_event made{.type = static_cast <sdlpp::event_type>(*ids), .windowID = 7, .code = -3,
+                                     .data1 = &payload, .data2 = &ids};
+        const sdlpp::event e(made);
+        CHECK(static_cast <Uint32>(e.type()) == *ids);
+        const auto* user = e.as <sdlpp::user_event>();
+        REQUIRE(user != nullptr);
+        CHECK(user->windowID == 7);
+        CHECK(user->code == -3);
+        CHECK(user->data1 == &payload);
+        CHECK(user->data2 == &ids);
+
+        auto init = sdlpp::init(sdlpp::init_flags::events);
+        REQUIRE(init.was_init(sdlpp::init_flags::events));
+        auto& queue = sdlpp::get_event_queue();
+        REQUIRE(queue.push(e).has_value());
+        std::optional <sdlpp::event> polled;
+        while (auto next = queue.poll()) { // whatever SDL queued at its start comes first
+            if (static_cast <Uint32>(next->type()) == *ids) {
+                polled = std::move(next);
+                break;
+            }
+        }
+        REQUIRE(polled.has_value());
+        CHECK(polled->timestamp() != 0); // 0 means "now" to SDL_PushEvent
+        const auto* back = polled->as <sdlpp::user_event>();
+        REQUIRE(back != nullptr);
+        CHECK(back->code == -3);
+        CHECK(back->data1 == &payload);
+        CHECK(back->data2 == &ids);
+    }
+
     TEST_CASE("event_type_checking") {
         SDL_Event raw;
         std::memset(&raw, 0, sizeof(raw));

@@ -246,6 +246,19 @@ namespace sdlpp {
                 : raw_(std::move(e)) {
             }
 
+            /// @brief A user event with @p e's type (one from event_registry::register_events(),
+            ///        or event_type::user), timestamp, window, code and data. A pushed event whose
+            ///        timestamp is 0 gets the time it was pushed.
+            explicit event(const user_event& e) noexcept
+                : raw_{} {
+                raw_.user.type = static_cast <Uint32>(e.type);
+                raw_.user.timestamp = e.timestamp;
+                raw_.user.windowID = e.windowID;
+                raw_.user.code = e.code;
+                raw_.user.data1 = e.data1;
+                raw_.user.data2 = e.data2;
+            }
+
             // Type checking
             [[nodiscard]] event_type type() const noexcept {
                 return static_cast <event_type>(raw_.type);
