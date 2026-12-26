@@ -9,7 +9,7 @@
  * mode. On an indexed surface a colour is matched to the palette once and the match kept
  * between draws while the palette's colours stay. A draw that may name a pixel twice says
  * so, and its pixels are then merged and each written once whenever writing twice would
- * show (a translucent colour, an additive mode).
+ * show (a translucent colour, an additive mode, a function, an index table).
  */
 #pragma once
 
@@ -24,9 +24,20 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
+
+// The per-pixel kernels below run for every pixel drawn, inside loops chosen once per draw.
+// They are inlined by force: left to the compiler's heuristics, which of them it inlines
+// shifts with unrelated changes elsewhere in the file, and a kernel called out of line costs
+// a third or more of a draw.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define SDLPP_PIXEL_KERNEL __forceinline
+#else
+#define SDLPP_PIXEL_KERNEL __attribute__((always_inline)) inline
+#endif
 
 namespace sdlpp::detail {
     /// The pixels a draw may touch, both ends included: the clip rectangle within the surface.
@@ -94,7 +105,7 @@ namespace sdlpp::detail {
     };
 
     /// @p x * @p y / 255 rounded down, exactly: SDL's software renderer's division.
-    [[nodiscard]] constexpr std::uint32_t mul_div_255(std::uint32_t x, std::uint32_t y) noexcept {
+    [[nodiscard]] SDLPP_PIXEL_KERNEL constexpr std::uint32_t mul_div_255(std::uint32_t x, std::uint32_t y) noexcept {
         std::uint32_t v = x * y + 1u;
         v += v >> 8;
         return v >> 8;
@@ -102,7 +113,7 @@ namespace sdlpp::detail {
 
     /// @p src as @p mode draws it: multiplied by its alpha for blend and add, as given for the
     /// other modes.
-    [[nodiscard]] constexpr channels prepare_source(channels src, blend_mode mode) noexcept {
+    [[nodiscard]] SDLPP_PIXEL_KERNEL constexpr channels prepare_source(channels src, blend_mode mode) noexcept {
         if ((mode == blend_mode::blend || mode == blend_mode::add) && src.a < 255u) {
             return {mul_div_255(src.r, src.a), mul_div_255(src.g, src.a), mul_div_255(src.b, src.a), src.a};
         }
@@ -113,7 +124,7 @@ namespace sdlpp::detail {
     /// software renderer draws it: straight alpha, nothing more for the premultiplied modes;
     /// add, mod and mul leave the destination's alpha. An invalid mode leaves @p dst.
     template <blend_mode M>
-    [[nodiscard]] constexpr channels blend_prepared(channels src, channels dst) noexcept {
+    [[nodiscard]] SDLPP_PIXEL_KERNEL constexpr channels blend_prepared(channels src, channels dst) noexcept {
         constexpr auto clamp = [](std::uint32_t v) { return v > 255u ? 255u : v; };
         if constexpr (M == blend_mode::none) {
             return src;
@@ -187,6 +198,11 @@ namespace sdlpp::detail {
 
             [[nodiscard]] bool indexed() const noexcept {
                 return m_layout == pixel_layout::index8 || m_layout == pixel_layout::index_bits;
+            }
+
+            /// How many palette indices the format holds; meaningful when indexed().
+            [[nodiscard]] std::uint32_t index_count() const noexcept {
+                return 1u << m_index_bits;
             }
 
             /// The value @p c is stored as: the format's bits, or the nearest palette index.
@@ -271,6 +287,32 @@ namespace sdlpp::detail {
             blend_mode m_drawn_mode = blend_mode::invalid; // invalid: no table
     };
 
+    /// A colour for each pixel a draw meets, from its column, its row, the colour drawn and
+    /// the colour the pixel holds.
+    using pixel_function = std::function <color(int x, int y, const color& source, const color& destination)>;
+
+    /**
+     * @brief How one draw writes its pixels: the renderer's draw state, as the sink reads it.
+     *
+     * A source pixel -- the draw colour, or a colour of its own -- whose alpha is below 255
+     * is skipped when @c alpha_test is on. Then @c function, when set, makes the colour
+     * written from the source with its alpha scaled by @c alpha_mod; else on an indexed
+     * surface @c table, when set, gives the index written from the source's own index if
+     * it has one the surface holds, or else the palette index nearest its colour, alpha not
+     * modded; else @c mode blends the source, its alpha modded. A draw @c index (indexed
+     * surfaces only) is written as it is, or through @c table when one is set; the alpha
+     * test, the alpha mod and the function play no part in it.
+     */
+    struct draw_state {
+        color source{255, 255, 255, 255};
+        blend_mode mode = blend_mode::none;
+        bool alpha_test = false;
+        std::uint8_t alpha_mod = 255;
+        const pixel_function* function = nullptr; ///< Null or a function that is set.
+        std::int32_t index = -1;                  ///< The index drawn, -1 to draw the colour.
+        const std::uint8_t* table = nullptr;      ///< 256 by 256: entry source * 256 + destination.
+    };
+
     /// What a renderer keeps between draws, so drawing allocates nothing once warm.
     struct pixel_scratch {
         std::vector <pixel_run> runs;
@@ -280,19 +322,24 @@ namespace sdlpp::detail {
 
     /**
      * @brief One draw's access to a surface's pixels: locked, clipped to its box, writing the
-     *        draw colour in the draw blend mode, as SDL's software renderer would write it.
+     *        draw colour in the draw blend mode, as SDL's software renderer would write it,
+     *        or as the rest of the draw state says.
      *
      * Pixels outside the box are dropped, so a draw may name any 64-bit position. A draw
      * that may name a pixel more than once says so (@p may_repeat); when writing a pixel
      * twice would change it again, its runs are kept and merged at finish() and each pixel
      * written once. Pixels an edge covers in part are always merged, keeping the largest
      * coverage, and take what the draw mode draws (blend when the mode is none), mixed with
-     * what they held by that coverage.
+     * what they held by that coverage; a function is given the colour with its alpha scaled
+     * by the coverage, and indices, which do not mix, are written where an edge covers at
+     * least half the pixel.
      */
     class pixel_sink {
         public:
-            /// A sink on @p s, whose pixels @p codec reads and writes.
-            pixel_sink(SDL_Surface* s, const pixel_codec& codec, const pixel_box& box, color c, blend_mode mode,
+            /// A sink on @p s, whose pixels @p codec reads and writes as @p state says. An
+            /// index in @p state is one an indexed surface's format holds; a table's entries
+            /// are too.
+            pixel_sink(SDL_Surface* s, const pixel_codec& codec, const pixel_box& box, const draw_state& state,
                        pixel_scratch& scratch, bool may_repeat);
             ~pixel_sink();
 
@@ -328,6 +375,10 @@ namespace sdlpp::detail {
             /// each such pixel once.
             void plot_color(std::int64_t x, std::int64_t y, color c);
 
+            /// plot_color() for a pixel of an indexed source, which an index table looks up by
+            /// @p index rather than by its colour's nearest palette index.
+            void plot_indexed(std::int64_t x, std::int64_t y, color c, std::uint8_t index);
+
             /// Write what was kept for merging. Called once, at the end of the draw.
             void finish();
 
@@ -343,6 +394,12 @@ namespace sdlpp::detail {
 
             template <pixel_layout L, blend_mode M>
             void blend_run(std::uint8_t* r, std::int64_t x0, std::int64_t x1);
+            template <pixel_layout L>
+            void store_run(std::uint8_t* r, std::int64_t x0, std::int64_t x1);
+            template <pixel_layout L>
+            void table_run(std::uint8_t* r, std::int64_t x0, std::int64_t x1);
+            void function_writer(std::uint8_t* r, std::int64_t x0, std::int64_t x1);
+            void skip_run(std::uint8_t* r, std::int64_t x0, std::int64_t x1);
             template <pixel_layout L, blend_mode M>
             void put_color(std::uint8_t* r, std::int64_t x, channels src);
             template <pixel_layout L>
@@ -353,6 +410,12 @@ namespace sdlpp::detail {
             void write_run(std::int64_t y, std::int64_t x0, std::int64_t x1);
             void write_one(std::uint8_t* r, std::int64_t x);
             void write_covered(std::int64_t x, std::int64_t y, float coverage);
+            // The function's colour for columns x0 to x1 of row y, src drawn.
+            void function_run(std::int64_t y, std::int64_t x0, std::int64_t x1, channels src);
+            // A pixel of a colour of its own, through the alpha test, the alpha mod, the
+            // function or the table; index is its own index, -1 for none.
+            void plot_through_modes(std::int64_t x, std::int64_t y, channels c, std::int32_t index);
+            [[nodiscard]] channels alpha_modded(channels c) const noexcept;
 
             SDL_Surface* m_surface;
             pixel_box m_box;
@@ -362,13 +425,22 @@ namespace sdlpp::detail {
             bool m_locked = false;
             std::uint8_t* m_pixels = nullptr;
             std::int64_t m_pitch = 0;
-            channels m_src{};
+            channels m_src{};          // the draw colour, its alpha modded
             channels m_prepared{};     // m_src as the mode draws it
             blend_mode m_mode = blend_mode::none;
-            bool m_store = true;       // writing is a plain store of m_value
+            bool m_alpha_test = false;
+            std::uint8_t m_alpha_mod = 255;
+            const pixel_function* m_function = nullptr;
+            const std::uint8_t* m_table = nullptr;
+            const std::uint8_t* m_table_row = nullptr; // the table's row for the draw's own source
+            bool m_skip = false;       // the alpha test refuses the draw colour: its shapes draw nothing
+            bool m_by_function = false; // the function makes the colour of the draw colour's pixels
+            bool m_plain = true;       // no alpha test, alpha mod, function or table for colours of their own
+            bool m_exact = false;      // the draw writes indices, which do not mix
+            bool m_store = true;       // writing is a plain store of m_value, which m_run makes
             bool m_merge = false;      // runs are kept for finish()
             std::uint32_t m_value = 0; // the draw colour as stored
-            run_writer m_run = nullptr;           // set unless m_store
+            run_writer m_run = nullptr;
             color_writer m_put = nullptr;         // in the draw mode; set when first needed
             color_writer m_put_covered = nullptr; // in the draw mode, blend for none; set when first needed
             // Indexed surfaces, blended: what each index becomes under the draw colour.

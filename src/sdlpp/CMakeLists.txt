@@ -104,6 +104,7 @@ target_sources(sdlpp PRIVATE
         video/display.cc
         video/gl.cc
         video/gpu.cc
+        video/index_table.cc
         video/pixels.cc
         video/renderer.cc
         video/renderer_dda.cc

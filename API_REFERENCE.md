@@ -858,6 +858,31 @@ dst_renderer.blend_surface(src_renderer, src_rect, {100, 100},
                           sdlpp::blend_mode::blend);
 ```
 
+### Pixel Modes (surface_renderer only)
+
+Draw state every draw but `clear()` follows: the alpha test, the draw alpha mod, then a draw
+function in place of the blend mode. On indexed surfaces, a draw index and an index table.
+
+```cpp
+// Leave out a sprite's see-through pixels, whatever the blend mode
+renderer.set_alpha_test(true);
+
+// Draw everything at half its alpha
+renderer.set_draw_alpha_mod(128);
+
+// Make each pixel's colour yourself; an empty function returns to the blend mode
+renderer.set_draw_function([](int x, int y, const sdlpp::color& src, const sdlpp::color& dst) {
+    return (x + y) % 2 ? src : dst;
+});
+
+// Indexed surfaces: draw palette index 12 as it is
+indexed.set_draw_index(12);
+
+// Indexed surfaces: translucency as a lookup of the index drawn and the index held
+auto table = sdlpp::index_table::translucent(surf.get_palette(), 128);
+indexed.set_draw_index_table(*table);
+```
+
 ### Performance Tips
 
 1. **Use batched operations** - The DDA implementations use batched pixel writes

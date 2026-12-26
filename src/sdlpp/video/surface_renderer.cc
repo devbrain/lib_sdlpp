@@ -20,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <numbers>
+#include <string>
 #include <utility>
 
 namespace sdlpp {
@@ -32,6 +33,8 @@ namespace detail {
         std::vector<std::int64_t> crossings;
         std::vector<double> work;
         std::vector<channels> source;
+        std::vector<std::uint8_t> source_index;
+        bool drawing = false; // a draw is under way, its draw function perhaps calling back
         std::optional<pixel_codec> codec;
         const SDL_Surface* codec_surface = nullptr;
         const SDL_Palette* codec_palette = nullptr;
@@ -83,8 +86,8 @@ namespace {
     // Runs @p draw on a sink for one draw on @p s.
     template<typename F>
     expected<void, std::string> with_sink(SDL_Surface* s, detail::surface_scratch& scratch,
-                                          const detail::pixel_box& box, color c, blend_mode mode, bool may_repeat,
-                                          F&& draw) {
+                                          const detail::pixel_box& box, const detail::draw_state& state,
+                                          bool may_repeat, F&& draw) {
         if (s == nullptr) {
             return make_unexpectedf("Invalid surface");
         }
@@ -92,10 +95,15 @@ namespace {
         if (!codec) {
             return make_unexpectedf(codec.error());
         }
-        pixel_sink sink(s, **codec, box, c, mode, scratch.pixels, may_repeat);
+        pixel_sink sink(s, **codec, box, state, scratch.pixels, may_repeat);
         if (!sink.ready()) {
             return make_unexpectedf(sink.error());
         }
+        struct under_way {
+            bool& drawing;
+            ~under_way() { drawing = false; }
+        } mark{scratch.drawing};
+        scratch.drawing = true;
         draw(sink);
         sink.finish();
         return {};
@@ -201,6 +209,11 @@ surface_renderer::surface_renderer(surface_renderer&& other) noexcept
     , blend_mode_(other.blend_mode_)
     , clip_rect_(other.clip_rect_)
     , line_style_(other.line_style_)
+    , alpha_test_(other.alpha_test_)
+    , draw_alpha_mod_(other.draw_alpha_mod_)
+    , draw_function_(std::move(other.draw_function_))
+    , draw_index_(other.draw_index_)
+    , draw_index_table_(std::move(other.draw_index_table_))
     , points_(std::move(other.points_))
     , scratch_(std::move(other.scratch_)) {
 }
@@ -216,6 +229,11 @@ surface_renderer& surface_renderer::operator=(surface_renderer&& other) noexcept
         blend_mode_ = other.blend_mode_;
         clip_rect_ = other.clip_rect_;
         line_style_ = other.line_style_;
+        alpha_test_ = other.alpha_test_;
+        draw_alpha_mod_ = other.draw_alpha_mod_;
+        draw_function_ = std::move(other.draw_function_);
+        draw_index_ = other.draw_index_;
+        draw_index_table_ = std::move(other.draw_index_table_);
         points_ = std::move(other.points_);
         scratch_ = std::move(other.scratch_);
     }
@@ -229,12 +247,38 @@ detail::surface_scratch& surface_renderer::scratch() {
     return *scratch_;
 }
 
+expected<void, std::string> surface_renderer::not_drawing() const {
+    if (scratch_ && scratch_->drawing) {
+        return make_unexpectedf("The renderer is in the middle of a draw: its draw function cannot draw with it, "
+                                "or change its draw function, index table or line style");
+    }
+    return {};
+}
+
+detail::draw_state surface_renderer::state_for(blend_mode mode) const {
+    detail::draw_state state;
+    state.source = draw_color_;
+    state.mode = mode;
+    state.alpha_test = alpha_test_;
+    state.alpha_mod = draw_alpha_mod_;
+    state.function = draw_function_ ? &draw_function_ : nullptr;
+    state.index = draw_index_ ? *draw_index_ : -1;
+    state.table = draw_index_table_ ? draw_index_table_->data() : nullptr;
+    return state;
+}
+
 expected<void, std::string> surface_renderer::clear() {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!surface_) {
         return make_unexpectedf("Invalid surface");
     }
     const detail::pixel_box whole = detail::clip_box(surface_, std::nullopt);
-    return with_sink(surface_, scratch(), whole, draw_color_, blend_mode::none, false, [&](pixel_sink& sink) {
+    detail::draw_state state;
+    state.source = draw_color_;
+    state.index = draw_index_ ? *draw_index_ : -1;
+    return with_sink(surface_, scratch(), whole, state, false, [&](pixel_sink& sink) {
         for (std::int64_t y = whole.y0; y <= whole.y1; ++y) {
             sink.span(y, whole.x0, whole.x1);
         }
@@ -243,6 +287,7 @@ expected<void, std::string> surface_renderer::clear() {
 
 expected<void, std::string> surface_renderer::set_draw_color(const color& c) {
     draw_color_ = c;
+    draw_index_.reset();
     return {};
 }
 
@@ -260,6 +305,85 @@ expected<void, std::string> surface_renderer::set_draw_blend_mode(blend_mode mod
 
 expected<blend_mode, std::string> surface_renderer::get_draw_blend_mode() const {
     return blend_mode_;
+}
+
+expected<void, std::string> surface_renderer::set_alpha_test(bool on) {
+    alpha_test_ = on;
+    return {};
+}
+
+expected<bool, std::string> surface_renderer::get_alpha_test() const {
+    return alpha_test_;
+}
+
+expected<void, std::string> surface_renderer::set_draw_alpha_mod(uint8_t alpha) {
+    draw_alpha_mod_ = alpha;
+    return {};
+}
+
+expected<uint8_t, std::string> surface_renderer::get_draw_alpha_mod() const {
+    return draw_alpha_mod_;
+}
+
+expected<void, std::string> surface_renderer::set_draw_function(draw_function f) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
+    draw_function_ = std::move(f);
+    return {};
+}
+
+namespace {
+    // The number of palette indices @p s's format holds, or why it holds none.
+    [[nodiscard]] expected<unsigned, std::string> index_count(const SDL_Surface* s) {
+        if (s == nullptr) {
+            return make_unexpectedf("Invalid surface");
+        }
+        if (!SDL_ISPIXELFORMAT_INDEXED(s->format)) {
+            return make_unexpectedf("Only an indexed surface draws palette indices");
+        }
+        return 1u << SDL_BITSPERPIXEL(s->format);
+    }
+}
+
+expected<void, std::string> surface_renderer::set_draw_index(uint8_t index) {
+    auto count = index_count(surface_);
+    if (!count) {
+        return make_unexpectedf(count.error());
+    }
+    if (index >= *count) {
+        return make_unexpectedf("The surface's format holds no index " + std::to_string(index));
+    }
+    draw_index_ = index;
+    return {};
+}
+
+expected<std::optional<uint8_t>, std::string> surface_renderer::get_draw_index() const {
+    return draw_index_;
+}
+
+expected<void, std::string> surface_renderer::set_draw_index_table(std::optional<index_table> table) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
+    if (table) {
+        auto count = index_count(surface_);
+        if (!count) {
+            return make_unexpectedf(count.error());
+        }
+        // Only the indices the format holds are looked up; what they give must be held too.
+        for (unsigned source = 0; source < *count; ++source) {
+            for (unsigned destination = 0; destination < *count; ++destination) {
+                const uint8_t made = (*table)(static_cast<uint8_t>(source), static_cast<uint8_t>(destination));
+                if (made >= *count) {
+                    return make_unexpectedf("The table gives index " + std::to_string(made)
+                                            + ", which the surface's format does not hold");
+                }
+            }
+        }
+    }
+    draw_index_table_ = table ? std::make_unique<const index_table>(*table) : nullptr;
+    return {};
 }
 
 expected<std::optional<rect<int>>, std::string> surface_renderer::get_clip_rect() const {
@@ -303,45 +427,60 @@ expected<void, std::string> surface_renderer::set_clip_rect_impl(double x, doubl
 }
 
 expected<void, std::string> surface_renderer::point_impl(double x, double y) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({x, y})) {
         return make_unexpectedf(not_finite);
     }
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, false,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
                      [&](pixel_sink& sink) { sink.plot(to_pixel(x), to_pixel(y)); });
 }
 
 expected<void, std::string> surface_renderer::line_impl(double x0, double y0, double x1, double y1,
                                                         const line_style& style) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({x0, y0, x1, y1})) {
         return make_unexpectedf(not_finite);
     }
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, false,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
                      [&](pixel_sink& sink) { raster_styled_line(sink, x0, y0, x1, y1, style); });
 }
 
 expected<void, std::string> surface_renderer::line_aa_impl(double x0, double y0, double x1, double y1) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({x0, y0, x1, y1})) {
         return make_unexpectedf(not_finite);
     }
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, false,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
                      [&](pixel_sink& sink) { detail::raster_line_aa(sink, x0, y0, x1, y1); });
 }
 
 expected<void, std::string> surface_renderer::thick_line_impl(double x0, double y0, double x1, double y1, float width,
                                                               const line_style& style) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({x0, y0, x1, y1})) {
         return make_unexpectedf(not_finite);
     }
     if (!(width > 0.0f) || !std::isfinite(width)) {
         return make_unexpectedf("Line width must be positive and finite");
     }
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_),
                      styled_repeats(style), [&](pixel_sink& sink) {
                          raster_styled_thick_line(sink, x0, y0, x1, y1, static_cast<double>(width), style);
                      });
 }
 
 expected<void, std::string> surface_renderer::rect_impl(double x, double y, double w, double h, bool fill) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({x, y, w, h})) {
         return make_unexpectedf(not_finite);
     }
@@ -354,7 +493,7 @@ expected<void, std::string> surface_renderer::rect_impl(double x, double y, doub
         return {};
     }
     const detail::pixel_box box = detail::clip_box(surface_, clip_rect_);
-    return with_sink(surface_, scratch(), box, draw_color_, blend_mode_, false, [&](pixel_sink& sink) {
+    return with_sink(surface_, scratch(), box, state_for(blend_mode_), false, [&](pixel_sink& sink) {
         if (fill) {
             for (std::int64_t row = std::max(top, box.y0); row <= std::min(bottom, box.y1); ++row) {
                 sink.span(row, left, right);
@@ -376,6 +515,9 @@ expected<void, std::string> surface_renderer::rect_impl(double x, double y, doub
 
 expected<void, std::string> surface_renderer::arrow_impl(double x0, double y0, double x1, double y1, float head_size,
                                                          float head_angle, float thickness) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({x0, y0, x1, y1})) {
         return make_unexpectedf(not_finite);
     }
@@ -410,7 +552,7 @@ expected<void, std::string> surface_renderer::arrow_impl(double x0, double y0, d
     }
     const bool thick = thickness > 1.0f;
     const line_style style = line_style_;
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, true,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), true,
                      [&](pixel_sink& sink) {
                          const auto line = [&](double ax, double ay, double bx, double by) {
                              if (thick) {
@@ -428,6 +570,9 @@ expected<void, std::string> surface_renderer::arrow_impl(double x0, double y0, d
 }
 
 expected<void, std::string> surface_renderer::cross_impl(double cx, double cy, float size, float thickness) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({cx, cy})) {
         return make_unexpectedf(not_finite);
     }
@@ -440,7 +585,7 @@ expected<void, std::string> surface_renderer::cross_impl(double cx, double cy, f
     }
     const bool thick = thickness > 1.0f;
     const line_style style = line_style_;
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, true,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), true,
                      [&](pixel_sink& sink) {
                          const auto line = [&](double ax, double ay, double bx, double by) {
                              if (thick) {
@@ -456,6 +601,9 @@ expected<void, std::string> surface_renderer::cross_impl(double cx, double cy, f
 
 expected<void, std::string> surface_renderer::ellipse_impl(double cx, double cy, int rx, int ry, bool fill,
                                                            bool circle) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({cx, cy})) {
         return make_unexpectedf(not_finite);
     }
@@ -464,7 +612,7 @@ expected<void, std::string> surface_renderer::ellipse_impl(double cx, double cy,
     }
     const std::int64_t x = to_pixel(cx);
     const std::int64_t y = to_pixel(cy);
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, false,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
                      [&](pixel_sink& sink) {
                          if (fill) {
                              raster_conic_fill(sink, x, y, rx, ry, circle);
@@ -476,6 +624,9 @@ expected<void, std::string> surface_renderer::ellipse_impl(double cx, double cy,
 
 expected<void, std::string> surface_renderer::ellipse_arc_impl(double cx, double cy, int rx, int ry, float start,
                                                                float end) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({cx, cy})) {
         return make_unexpectedf(not_finite);
     }
@@ -489,7 +640,7 @@ expected<void, std::string> surface_renderer::ellipse_arc_impl(double cx, double
     const std::int64_t y = to_pixel(cy);
     const euler::dda::arc_range<float> arc(start, end);
     const bool circle = rx == ry;
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, false,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
                      [&](pixel_sink& sink) {
                          if (arc.is_full()) {
                              raster_conic_outline(sink, x, y, rx, ry, circle);
@@ -522,11 +673,14 @@ expected<void, std::string> surface_renderer::ellipse_arc_impl(double cx, double
 }
 
 expected<void, std::string> surface_renderer::bezier_impl(std::span<const double> control) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!finite_span(control)) {
         return make_unexpectedf(not_finite);
     }
     const detail::pixel_box box = detail::clip_box(surface_, clip_rect_);
-    return with_sink(surface_, scratch(), box, draw_color_, blend_mode_, true, [&](pixel_sink& sink) {
+    return with_sink(surface_, scratch(), box, state_for(blend_mode_), true, [&](pixel_sink& sink) {
         detail::polyline out(sink);
         out.move_to(control[0], control[1]);
         if (control.size() == 6) {
@@ -539,6 +693,9 @@ expected<void, std::string> surface_renderer::bezier_impl(std::span<const double
 }
 
 expected<void, std::string> surface_renderer::bspline_impl(int degree) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (degree < 1) {
         return make_unexpectedf("B-spline degree must be at least 1");
     }
@@ -551,7 +708,7 @@ expected<void, std::string> surface_renderer::bspline_impl(int degree) {
     }
     const detail::pixel_box box = detail::clip_box(surface_, clip_rect_);
     auto& kept = scratch();
-    return with_sink(surface_, kept, box, draw_color_, blend_mode_, true, [&](pixel_sink& sink) {
+    return with_sink(surface_, kept, box, state_for(blend_mode_), true, [&](pixel_sink& sink) {
         detail::polyline out(sink);
         out.move_to(points_[0], points_[1]);
         detail::flatten_bspline(out, box, points_, degree, kept.work);
@@ -559,6 +716,9 @@ expected<void, std::string> surface_renderer::bspline_impl(int degree) {
 }
 
 expected<void, std::string> surface_renderer::catmull_rom_impl(float tension) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (points_.size() / 2 < 2) {
         return make_unexpectedf("Need at least 2 points for Catmull-Rom spline");
     }
@@ -569,7 +729,7 @@ expected<void, std::string> surface_renderer::catmull_rom_impl(float tension) {
         return make_unexpectedf("Tension must be finite");
     }
     const detail::pixel_box box = detail::clip_box(surface_, clip_rect_);
-    return with_sink(surface_, scratch(), box, draw_color_, blend_mode_, true, [&](pixel_sink& sink) {
+    return with_sink(surface_, scratch(), box, state_for(blend_mode_), true, [&](pixel_sink& sink) {
         detail::polyline out(sink);
         out.move_to(points_[0], points_[1]);
         detail::flatten_catmull_rom(out, box, points_, static_cast<double>(tension));
@@ -577,6 +737,9 @@ expected<void, std::string> surface_renderer::catmull_rom_impl(float tension) {
 }
 
 expected<void, std::string> surface_renderer::polygon_impl(bool close) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     const std::size_t count = points_.size() / 2;
     if (count < 2) {
         return make_unexpectedf("Polygon needs at least 2 vertices");
@@ -584,7 +747,7 @@ expected<void, std::string> surface_renderer::polygon_impl(bool close) {
     if (!finite_span(points_)) {
         return make_unexpectedf(not_finite);
     }
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, true,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), true,
                      [&](pixel_sink& sink) {
                          detail::polyline out(sink);
                          for (std::size_t i = 0; i < count; ++i) {
@@ -597,6 +760,9 @@ expected<void, std::string> surface_renderer::polygon_impl(bool close) {
 }
 
 expected<void, std::string> surface_renderer::fill_polygon_impl() {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     const std::size_t count = points_.size() / 2;
     if (count < 3) {
         return make_unexpectedf("Polygon needs at least 3 vertices to fill");
@@ -605,13 +771,16 @@ expected<void, std::string> surface_renderer::fill_polygon_impl() {
         return make_unexpectedf(not_finite);
     }
     auto& kept = scratch();
-    return with_sink(surface_, kept, detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, true,
+    return with_sink(surface_, kept, detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), true,
                      [&](pixel_sink& sink) {
                          detail::raster_polygon_fill(sink, points_, kept.vertices, kept.crossings);
                      });
 }
 
 expected<void, std::string> surface_renderer::polygon_aa_impl(bool close) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     const std::size_t count = points_.size() / 2;
     if (count < 2) {
         return make_unexpectedf("Polygon needs at least 2 vertices");
@@ -619,7 +788,7 @@ expected<void, std::string> surface_renderer::polygon_aa_impl(bool close) {
     if (!finite_span(points_)) {
         return make_unexpectedf(not_finite);
     }
-    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), draw_color_, blend_mode_, false,
+    return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
                      [&](pixel_sink& sink) {
                          for (std::size_t i = 0; i + 1 < count; ++i) {
                              detail::raster_line_aa(sink, points_[2 * i], points_[2 * i + 1], points_[2 * i + 2],
@@ -635,6 +804,9 @@ expected<void, std::string> surface_renderer::polygon_aa_impl(bool close) {
 expected<void, std::string> surface_renderer::blend_surface_impl(const surface_renderer& src,
                                                                  const std::optional<rect<double>>& src_rect,
                                                                  const point<int>& dst_pos, blend_mode mode) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!surface_) {
         return make_unexpectedf("Invalid surface");
     }
@@ -692,28 +864,49 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
     if (x_from > x_to || y_from > y_to) {
         return {};
     }
-    const auto source = [&](std::int64_t x, std::int64_t y) {
+    const auto value = [&](std::int64_t x, std::int64_t y) {
         const std::uint8_t* row = pixels + (sy0 + (y - oy)) * from->pitch;
-        return codec->unmap(codec->load(row, sx0 + (x - ox)));
+        return codec->load(row, sx0 + (x - ox));
     };
+    // An indexed source's pixels are drawn with their indices, which an index table looks up.
+    const bool indexed = codec->indexed();
     // Drawn onto its own surface, the source is read before any of it is written over.
     auto& kept = scratch();
     const bool onto_itself = from == surface_;
     kept.source.clear();
+    kept.source_index.clear();
     if (onto_itself) {
         for (std::int64_t y = y_from; y <= y_to; ++y) {
             for (std::int64_t x = x_from; x <= x_to; ++x) {
-                kept.source.push_back(source(x, y));
+                const std::uint32_t v = value(x, y);
+                kept.source.push_back(codec->unmap(v));
+                if (indexed) {
+                    kept.source_index.push_back(static_cast<std::uint8_t>(v));
+                }
             }
         }
     }
-    return with_sink(surface_, kept, box, draw_color_, mode, false, [&](pixel_sink& sink) {
+    return with_sink(surface_, kept, box, state_for(mode), false, [&](pixel_sink& sink) {
         std::size_t next = 0;
         for (std::int64_t y = y_from; y <= y_to; ++y) {
             for (std::int64_t x = x_from; x <= x_to; ++x) {
-                const detail::channels c = onto_itself ? kept.source[next++] : source(x, y);
-                sink.plot_color(x, y, color{static_cast<uint8_t>(c.r), static_cast<uint8_t>(c.g),
-                                            static_cast<uint8_t>(c.b), static_cast<uint8_t>(c.a)});
+                std::uint32_t v = 0;
+                detail::channels c{};
+                if (onto_itself) {
+                    c = kept.source[next];
+                    v = indexed ? kept.source_index[next] : 0u;
+                    ++next;
+                } else {
+                    v = value(x, y);
+                    c = codec->unmap(v);
+                }
+                const color as_color{static_cast<uint8_t>(c.r), static_cast<uint8_t>(c.g),
+                                     static_cast<uint8_t>(c.b), static_cast<uint8_t>(c.a)};
+                if (indexed) {
+                    sink.plot_indexed(x, y, as_color, static_cast<std::uint8_t>(v));
+                } else {
+                    sink.plot_color(x, y, as_color);
+                }
             }
         }
     });
@@ -721,6 +914,9 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
 
 expected<void, std::string> surface_renderer::gradient_impl(double x, double y, double w, double h, const color& c1,
                                                             const color& c2, const color& c3, const color& c4) {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
     if (!detail::all_finite({x, y, w, h})) {
         return make_unexpectedf(not_finite);
     }
@@ -737,7 +933,7 @@ expected<void, std::string> surface_renderer::gradient_impl(double x, double y, 
     // down takes the first.
     const double across = right > left ? static_cast<double>(right - left) : 1.0;
     const double down = bottom > top ? static_cast<double>(bottom - top) : 1.0;
-    return with_sink(surface_, scratch(), box, draw_color_, blend_mode_, false, [&](pixel_sink& sink) {
+    return with_sink(surface_, scratch(), box, state_for(blend_mode_), false, [&](pixel_sink& sink) {
         const auto mix = [](double a, double b, double t) { return a + (b - a) * t; };
         const auto channel = [](double v) {
             return static_cast<uint8_t>(std::clamp(std::round(v), 0.0, 255.0));

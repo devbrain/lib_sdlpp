@@ -10,10 +10,13 @@
 #include <sdlpp/video/color.hh>
 #include <sdlpp/video/line_style.hh>
 #include <sdlpp/video/blend_mode.hh>
+#include <sdlpp/video/index_table.hh>
 #include <sdlpp/video/pixels.hh>
 #include <sdlpp/utility/geometry.hh>
 #include <sdlpp/utility/geometry_concepts.hh>
 #include <sdlpp/video/surface.hh>
+#include <cstdint>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -29,6 +32,7 @@ namespace sdlpp {
 
 namespace detail {
     struct surface_scratch;
+    struct draw_state;
 }
 
 /**
@@ -50,6 +54,15 @@ namespace detail {
  * lights. Only the part of a shape within the clip rectangle and the surface is worked out,
  * so a shape reaching far off the surface costs no more than its visible part. A coordinate,
  * width or size that is not finite is refused.
+ *
+ * Every draw but clear() also follows the rest of the draw state, in this order: the alpha
+ * test skips source pixels -- the draw colour, or a blended surface's or a gradient's own --
+ * that are not fully opaque; the draw alpha mod scales the alpha of those that remain; then
+ * the draw function, when set, makes the colour written, in place of the blend mode. On an
+ * indexed surface a draw index is written as it is, and an index table, when set, gives the
+ * index written in place of the blend mode, from the index drawn and the index the pixel
+ * holds. Indices do not mix: where an antialiased edge covers part of a pixel, an index is
+ * written if it covers at least half.
  *
  * Pixels are worked out exactly within ±2^61 of the origin. A shape reaching further, or a
  * thick or antialiased line longer than about 2^53 pixels, lands as near its place as doubles
@@ -98,13 +111,13 @@ public:
     // Basic operations
 
     /**
-     * @brief Fill the whole surface with the draw colour, as it is: the clip rectangle and
-     *        the blend mode do not apply.
+     * @brief Fill the whole surface with the draw colour, or the draw index, as it is: the
+     *        clip rectangle, the blend mode and the rest of the draw state do not apply.
      */
     SDLPP_EXPORT expected<void, std::string> clear();
 
     /**
-     * @brief Set the current drawing color
+     * @brief Set the current drawing color; colours are drawn again after set_draw_index()
      */
     SDLPP_EXPORT expected<void, std::string> set_draw_color(const color& c);
 
@@ -125,6 +138,100 @@ public:
     SDLPP_EXPORT expected<blend_mode, std::string> get_draw_blend_mode() const;
 
     /**
+     * @brief The colour a draw function makes for a pixel: from its column @p x and row @p y,
+     *        the colour drawn there (its alpha modded, and scaled by the coverage where an
+     *        antialiased edge covers part of the pixel) and the colour the pixel holds.
+     */
+    using draw_function = std::function<color(int x, int y, const color& source, const color& destination)>;
+
+    /**
+     * @brief Skip, or stop skipping, source pixels whose alpha is below 255: a sprite's
+     *        see-through pixels left out whatever the blend mode. A draw colour that is not
+     *        fully opaque then draws nothing. Off at first.
+     */
+    SDLPP_EXPORT expected<void, std::string> set_alpha_test(bool on);
+
+    /**
+     * @brief Whether source pixels whose alpha is below 255 are skipped
+     */
+    SDLPP_EXPORT expected<bool, std::string> get_alpha_test() const;
+
+    /**
+     * @brief Scale the alpha of the colours drawn -- the draw colour, a blended surface's or a
+     *        gradient's -- by @p alpha / 255, rounded down, as SDL modulates a texture's
+     *        alpha: 255, the first value, leaves it.
+     *
+     * It plays no part in clear(), in a draw index, or in the colour an index table looks
+     * up. Not the surface's own alpha mod, which set_alpha_mod() sets for when the surface
+     * is blitted elsewhere.
+     */
+    SDLPP_EXPORT expected<void, std::string> set_draw_alpha_mod(uint8_t alpha);
+
+    /**
+     * @brief The scale of the alpha of everything drawn, 255 for none
+     */
+    SDLPP_EXPORT expected<uint8_t, std::string> get_draw_alpha_mod() const;
+
+    /**
+     * @brief Make each pixel drawn the colour @p f makes, in place of the blend mode; an
+     *        empty function returns to the blend mode, as at first.
+     *
+     * @p f is called once for each pixel a draw writes, the pixel's colour then stored as
+     * the surface's format stores it (on an indexed surface, the nearest palette colour).
+     * An exception from it ends the draw, leaving what was drawn before it. While it runs,
+     * the renderer refuses to draw and to change its draw function, index table or line
+     * style; the rest of the draw state is read when a draw starts.
+     */
+    SDLPP_EXPORT expected<void, std::string> set_draw_function(draw_function f);
+
+    /**
+     * @brief The draw function, empty when none is set
+     */
+    [[nodiscard]] const draw_function& get_draw_function() const { return draw_function_; }
+
+    /**
+     * @brief Draw the palette index @p index, as it is, in place of the draw colour; an
+     *        indexed surface only. set_draw_color() returns to drawing colours.
+     *
+     * The index is written where shapes and clear() write, whatever the palette holds; the
+     * alpha test, the draw alpha mod, the draw function and the blend mode play no part in
+     * it. An index table, when set, gives the index shapes write from it; clear() writes the
+     * index as it is.
+     * @return Error if the surface is not indexed, or its format holds no such index
+     */
+    SDLPP_EXPORT expected<void, std::string> set_draw_index(uint8_t index);
+
+    /**
+     * @brief The palette index drawn, nullopt while colours are drawn
+     */
+    SDLPP_EXPORT expected<std::optional<uint8_t>, std::string> get_draw_index() const;
+
+    /**
+     * @brief Write what @p table gives for the index drawn and the index each pixel holds,
+     *        in place of the blend mode; an indexed surface only. nullopt returns to the
+     *        blend mode, as at first.
+     *
+     * The index drawn is the draw index, the index a pixel of an indexed blended surface
+     * holds when this surface's format holds it too, or else the nearest palette index to
+     * the colour drawn, its alpha not modded. The draw function, when set, comes first.
+     * @return Error if the surface is not indexed, or the table gives an index its format
+     *         does not hold
+     */
+    SDLPP_EXPORT expected<void, std::string> set_draw_index_table(std::optional<index_table> table);
+
+    /**
+     * @brief Return to the blend mode
+     */
+    expected<void, std::string> reset_draw_index_table() {
+        return set_draw_index_table(std::nullopt);
+    }
+
+    /**
+     * @brief The index table, null when none is set; it holds until the table is next set
+     */
+    [[nodiscard]] const index_table* get_draw_index_table() const { return draw_index_table_.get(); }
+
+    /**
      * @brief Set the clipping rectangle: drawing then reaches only its part of the surface.
      *        Its position and size are rounded; it is kept as its part of the surface, an
      *        empty rectangle when it misses the surface.
@@ -142,6 +249,9 @@ public:
      * @brief Set the current line style
      */
     expected<void, std::string> set_line_style(const line_style& style) {
+        if (auto idle = not_drawing(); !idle) {
+            return idle;
+        }
         line_style_ = style;
         return {};
     }
@@ -638,6 +748,12 @@ private:
     blend_mode blend_mode_ = blend_mode::none;
     std::optional<rect<int>> clip_rect_;
     line_style line_style_ = line_style::solid();
+    bool alpha_test_ = false;
+    uint8_t draw_alpha_mod_ = 255;
+    draw_function draw_function_;
+    std::optional<uint8_t> draw_index_;
+    // On the heap, so a renderer moves without copying it.
+    std::unique_ptr<const index_table> draw_index_table_;
 
     // A container's points as x, y pairs, and what drawing keeps between calls.
     std::vector<double> points_;
@@ -653,6 +769,11 @@ private:
     }
 
     SDLPP_EXPORT detail::surface_scratch& scratch();
+    // An error while a draw runs: its draw function cannot draw with the renderer, or change
+    // the state the draw reads as it goes.
+    [[nodiscard]] SDLPP_EXPORT expected<void, std::string> not_drawing() const;
+    // The draw state, drawing in @p mode.
+    [[nodiscard]] detail::draw_state state_for(blend_mode mode) const;
 
     SDLPP_EXPORT expected<void, std::string> set_clip_rect_impl(double x, double y, double w, double h);
     SDLPP_EXPORT expected<void, std::string> point_impl(double x, double y);

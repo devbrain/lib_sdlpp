@@ -14,7 +14,7 @@
 namespace sdlpp::detail {
     namespace {
         // A channel of @p bits widened to 8 by repeating its bits, as SDL widens it.
-        [[nodiscard]] std::uint32_t widen(std::uint32_t v, std::uint8_t bits) noexcept {
+        [[nodiscard]] SDLPP_PIXEL_KERNEL std::uint32_t widen(std::uint32_t v, std::uint8_t bits) noexcept {
             if (bits == 0) {
                 return 255u;
             }
@@ -30,13 +30,15 @@ namespace sdlpp::detail {
             return (out >> (filled - 8u)) & 0xFFu;
         }
 
-        [[nodiscard]] std::uint32_t read_channel(std::uint32_t value, const packed_channel& c) noexcept {
+        [[nodiscard]] SDLPP_PIXEL_KERNEL std::uint32_t read_channel(std::uint32_t value,
+                                                                    const packed_channel& c) noexcept {
             return widen((value & c.mask) >> c.shift, c.bits);
         }
 
         // An 8-bit channel stored in @p c's bits, as SDL_MapRGBA stores it: its top bits, or for
         // a 10-bit channel the nearest of its 1024 levels.
-        [[nodiscard]] std::uint32_t write_channel(std::uint32_t v, const packed_channel& c, bool ten_bit) noexcept {
+        [[nodiscard]] SDLPP_PIXEL_KERNEL std::uint32_t write_channel(std::uint32_t v, const packed_channel& c,
+                                                                     bool ten_bit) noexcept {
             if (c.bits == 0) {
                 return 0;
             }
@@ -129,7 +131,7 @@ namespace sdlpp::detail {
     }
 
     template <pixel_layout L>
-    std::uint32_t pixel_codec::map_as(channels c) const noexcept {
+    SDLPP_PIXEL_KERNEL std::uint32_t pixel_codec::map_as(channels c) const noexcept {
         if constexpr (L == pixel_layout::index8 || L == pixel_layout::index_bits) {
             return SDL_MapRGBA(m_details, m_palette, static_cast <Uint8>(c.r), static_cast <Uint8>(c.g),
                                static_cast <Uint8>(c.b), static_cast <Uint8>(c.a));
@@ -144,7 +146,7 @@ namespace sdlpp::detail {
     }
 
     template <pixel_layout L>
-    channels pixel_codec::unmap_as(std::uint32_t value) const noexcept {
+    SDLPP_PIXEL_KERNEL channels pixel_codec::unmap_as(std::uint32_t value) const noexcept {
         if constexpr (L == pixel_layout::index8 || L == pixel_layout::index_bits) {
             if (value < static_cast <std::uint32_t>(m_palette->ncolors)) {
                 const SDL_Color& p = m_palette->colors[value];
@@ -168,7 +170,7 @@ namespace sdlpp::detail {
     }
 
     template <pixel_layout L>
-    std::uint32_t pixel_codec::load_as(const std::uint8_t* row, std::int64_t x) const noexcept {
+    SDLPP_PIXEL_KERNEL std::uint32_t pixel_codec::load_as(const std::uint8_t* row, std::int64_t x) const noexcept {
         if constexpr (L == pixel_layout::packed32 || L == pixel_layout::packed32_bytes) {
             std::uint32_t v;
             std::memcpy(&v, row + x * 4, 4);
@@ -194,7 +196,8 @@ namespace sdlpp::detail {
     }
 
     template <pixel_layout L>
-    void pixel_codec::store_as(std::uint8_t* row, std::int64_t x, std::uint32_t value) const noexcept {
+    SDLPP_PIXEL_KERNEL void pixel_codec::store_as(std::uint8_t* row, std::int64_t x,
+                                                  std::uint32_t value) const noexcept {
         if constexpr (L == pixel_layout::packed32 || L == pixel_layout::packed32_bytes) {
             std::memcpy(row + x * 4, &value, 4);
         } else if constexpr (L == pixel_layout::packed16) {
@@ -390,6 +393,25 @@ namespace sdlpp::detail {
         }
     }
 
+    template <pixel_layout L>
+    void pixel_sink::store_run(std::uint8_t* r, std::int64_t x0, std::int64_t x1) {
+        if (x0 == x1) {
+            m_codec.store_as <L>(r, x0, m_value);
+        } else {
+            m_codec.fill(r, x0, x1, m_value);
+        }
+    }
+
+    template <pixel_layout L>
+    void pixel_sink::table_run(std::uint8_t* r, std::int64_t x0, std::int64_t x1) {
+        if constexpr (L == pixel_layout::index8 || L == pixel_layout::index_bits) {
+            const std::uint8_t* to = m_table_row;
+            for (std::int64_t x = x0; x <= x1; ++x) {
+                m_codec.store_as <L>(r, x, to[m_codec.load_as <L>(r, x)]);
+            }
+        }
+    }
+
     template <pixel_layout L, blend_mode M>
     void pixel_sink::put_color(std::uint8_t* r, std::int64_t x, channels src) {
         channels out = src;
@@ -413,7 +435,7 @@ namespace sdlpp::detail {
         return with_mode(mode, []<blend_mode M>() -> color_writer { return &pixel_sink::put_color <L, M>; });
     }
 
-    pixel_sink::pixel_sink(SDL_Surface* s, const pixel_codec& codec, const pixel_box& box, color c, blend_mode mode,
+    pixel_sink::pixel_sink(SDL_Surface* s, const pixel_codec& codec, const pixel_box& box, const draw_state& state,
                            pixel_scratch& scratch, bool may_repeat)
         : m_surface(s), m_box(box), m_scratch(scratch), m_codec(codec) {
         if (SDL_MUSTLOCK(s)) {
@@ -429,29 +451,75 @@ namespace sdlpp::detail {
         }
         m_pixels = static_cast <std::uint8_t*>(s->pixels);
         m_pitch = s->pitch;
-        m_src = {c.r, c.g, c.b, c.a};
-        m_prepared = prepare_source(m_src, mode);
-        m_mode = mode;
-        // A pixel the colour replaces whatever it held is written by a plain store, any number
-        // of times; any other is merged first if the draw may name it twice.
-        const bool opaque_over = (mode == blend_mode::blend || mode == blend_mode::blend_premultiplied)
-                                 && c.a == 255;
-        m_store = mode == blend_mode::none || opaque_over;
-        m_merge = may_repeat && !m_store;
-        if (m_codec.indexed()) {
-            m_scratch.palette.use(m_codec.palette());
-            m_value = m_scratch.palette.nearest(m_codec, m_src);
-            if (!m_store) {
-                m_drawn = &m_scratch.palette.drawn_over(m_src, mode);
-            }
-        } else {
-            m_value = m_codec.map(m_src);
-        }
-        if (!m_store) {
-            m_run = with_layout(m_codec.layout(), [&]<pixel_layout L>() { return run_writer_for <L>(mode); });
-        }
+        m_mode = state.mode;
+        m_alpha_test = state.alpha_test;
+        m_alpha_mod = state.alpha_mod;
+        m_function = state.function;
+        m_table = state.table;
+        const channels drawn{state.source.r, state.source.g, state.source.b, state.source.a};
+        m_src = alpha_modded(drawn);
+        m_prepared = prepare_source(m_src, m_mode);
         m_scratch.runs.clear();
         m_scratch.covers.clear();
+        if (m_codec.indexed()) {
+            m_scratch.palette.use(m_codec.palette());
+        }
+        // A pixel the draw replaces whatever it held is written by a plain store, any number
+        // of times; any other is merged first if the draw may name it twice.
+        if (state.index >= 0) {
+            m_exact = true;
+            const auto index = static_cast <std::uint32_t>(state.index);
+            if (m_table != nullptr) {
+                m_table_row = m_table + index * 256u;
+                m_store = false;
+            } else {
+                m_value = index;
+            }
+        } else if (m_alpha_test && drawn.a < 255u) {
+            m_skip = true;
+            m_store = false;
+            m_run = &pixel_sink::skip_run;
+        } else if (m_function != nullptr) {
+            m_by_function = true;
+            m_store = false;
+            m_run = &pixel_sink::function_writer;
+        } else if (m_table != nullptr) {
+            m_exact = true;
+            m_table_row = m_table + m_scratch.palette.nearest(m_codec, drawn) * 256u;
+            m_store = false;
+        } else {
+            const bool opaque_over = (m_mode == blend_mode::blend || m_mode == blend_mode::blend_premultiplied)
+                                     && m_src.a == 255u;
+            m_store = m_mode == blend_mode::none || opaque_over;
+            if (m_codec.indexed()) {
+                m_value = m_scratch.palette.nearest(m_codec, m_src);
+                if (!m_store) {
+                    m_drawn = &m_scratch.palette.drawn_over(m_src, m_mode);
+                }
+            } else {
+                m_value = m_codec.map(m_src);
+            }
+            if (!m_store) {
+                m_run = with_layout(m_codec.layout(), [&]<pixel_layout L>() { return run_writer_for <L>(m_mode); });
+            }
+        }
+        if (m_table_row != nullptr) {
+            m_run = with_layout(m_codec.layout(), [&]<pixel_layout L>() -> run_writer {
+                return &pixel_sink::table_run <L>;
+            });
+        }
+        if (m_store) {
+            // In the order of pixel_layout: a lookup, as most draws are this.
+            static constexpr std::array <run_writer, 7> stores{
+                &pixel_sink::store_run <pixel_layout::packed8>, &pixel_sink::store_run <pixel_layout::packed16>,
+                &pixel_sink::store_run <pixel_layout::packed32>, &pixel_sink::store_run <pixel_layout::packed32_bytes>,
+                &pixel_sink::store_run <pixel_layout::bytes24>, &pixel_sink::store_run <pixel_layout::index8>,
+                &pixel_sink::store_run <pixel_layout::index_bits>};
+            static_assert(static_cast <std::size_t>(pixel_layout::index_bits) + 1 == stores.size());
+            m_run = stores[static_cast <std::size_t>(m_codec.layout())];
+        }
+        m_merge = may_repeat && !m_store && !m_skip;
+        m_plain = !m_alpha_test && m_alpha_mod == 255u && m_function == nullptr && m_table == nullptr;
     }
 
     pixel_sink::~pixel_sink() {
@@ -503,7 +571,7 @@ namespace sdlpp::detail {
     }
 
     void pixel_sink::cover(std::int64_t x, std::int64_t y, float coverage) {
-        if (!m_box.contains(x, y) || !(coverage > 0.0f)) {
+        if (m_skip || !m_box.contains(x, y) || !(coverage > 0.0f)) {
             return;
         }
         m_scratch.covers.push_back({static_cast <std::int32_t>(y), static_cast <std::int32_t>(x),
@@ -517,7 +585,75 @@ namespace sdlpp::detail {
         if (m_put == nullptr) {
             m_put = with_layout(m_codec.layout(), [&]<pixel_layout L>() { return color_writer_for <L>(m_mode); });
         }
-        (this->*m_put)(row(y), x, {c.r, c.g, c.b, c.a});
+        if (m_plain) {
+            (this->*m_put)(row(y), x, {c.r, c.g, c.b, c.a});
+            return;
+        }
+        plot_through_modes(x, y, {c.r, c.g, c.b, c.a}, -1);
+    }
+
+    void pixel_sink::plot_indexed(std::int64_t x, std::int64_t y, color c, std::uint8_t index) {
+        if (!m_box.contains(x, y)) {
+            return;
+        }
+        if (m_put == nullptr) {
+            m_put = with_layout(m_codec.layout(), [&]<pixel_layout L>() { return color_writer_for <L>(m_mode); });
+        }
+        if (m_plain) {
+            (this->*m_put)(row(y), x, {c.r, c.g, c.b, c.a});
+            return;
+        }
+        plot_through_modes(x, y, {c.r, c.g, c.b, c.a}, index);
+    }
+
+    void pixel_sink::plot_through_modes(std::int64_t x, std::int64_t y, channels c, std::int32_t index) {
+        if (m_alpha_test && c.a < 255u) {
+            return;
+        }
+        if (m_function != nullptr) {
+            function_run(y, x, x, alpha_modded(c));
+            return;
+        }
+        std::uint8_t* r = row(y);
+        if (m_table != nullptr) {
+            // An index this surface does not hold names no colour of its palette.
+            const bool own = index >= 0 && static_cast <std::uint32_t>(index) < m_codec.index_count();
+            const std::uint32_t source = own ? static_cast <std::uint32_t>(index)
+                                             : m_scratch.palette.nearest(m_codec, c);
+            m_codec.store(r, x, m_table[source * 256u + m_codec.load(r, x)]);
+            return;
+        }
+        (this->*m_put)(r, x, alpha_modded(c));
+    }
+
+    void pixel_sink::function_writer(std::uint8_t* r, std::int64_t x0, std::int64_t x1) {
+        function_run((r - m_pixels) / m_pitch, x0, x1, m_src);
+    }
+
+    void pixel_sink::skip_run(std::uint8_t*, std::int64_t, std::int64_t) {
+    }
+
+    channels pixel_sink::alpha_modded(channels c) const noexcept {
+        // As SDL's blitters modulate alpha: the alpha alone, rounded down.
+        if (m_alpha_mod != 255u) {
+            c.a = mul_div_255(c.a, m_alpha_mod);
+        }
+        return c;
+    }
+
+    void pixel_sink::function_run(std::int64_t y, std::int64_t x0, std::int64_t x1, channels src) {
+        std::uint8_t* r = row(y);
+        const auto as_color = [](channels c) {
+            return color{static_cast <std::uint8_t>(c.r), static_cast <std::uint8_t>(c.g),
+                         static_cast <std::uint8_t>(c.b), static_cast <std::uint8_t>(c.a)};
+        };
+        const color source = as_color(src);
+        for (std::int64_t x = x0; x <= x1; ++x) {
+            const color out = (*m_function)(static_cast <int>(x), static_cast <int>(y), source,
+                                            as_color(m_codec.unmap(m_codec.load(r, x))));
+            const channels made{out.r, out.g, out.b, out.a};
+            m_codec.store(r, x, m_codec.indexed() ? m_scratch.palette.nearest(m_codec, made) : m_codec.map(made));
+        }
     }
 
     void pixel_sink::finish() {
@@ -572,21 +708,27 @@ namespace sdlpp::detail {
     }
 
     void pixel_sink::write_one(std::uint8_t* r, std::int64_t x) {
-        if (m_store) {
-            m_codec.store(r, x, m_value);
-            return;
-        }
         (this->*m_run)(r, x, x);
     }
 
     void pixel_sink::write_covered(std::int64_t x, std::int64_t y, float coverage) {
-        // What the mode draws, mixed with what the pixel held by the coverage: the alpha scales
-        // where the mode weighs the colour by it, the whole colour where it does not, and mod's
-        // colour moves towards white, which leaves a pixel as it was.
         const auto scaled = [&](std::uint32_t v) {
             return static_cast <std::uint32_t>(std::lround(static_cast <float>(v) * coverage));
         };
         channels src = m_src;
+        if (m_exact || m_by_function) {
+            if (m_by_function) {
+                src.a = scaled(src.a);
+                function_run(y, x, x, src);
+            } else if (coverage >= 0.5f) {
+                // Indices do not mix: one is written where the edge covers at least half the pixel.
+                write_one(row(y), x);
+            }
+            return;
+        }
+        // What the mode draws, mixed with what the pixel held by the coverage: the alpha scales
+        // where the mode weighs the colour by it, the whole colour where it does not, and mod's
+        // colour moves towards white, which leaves a pixel as it was.
         switch (m_mode) {
             case blend_mode::none:
             case blend_mode::blend:

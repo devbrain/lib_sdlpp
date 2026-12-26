@@ -16,6 +16,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `draw_line_dashed()` / `draw_line_dotted()` on `renderer` and `surface_renderer`, take it as
   a last argument, 0 by default.
 
+#### Pixel modes (`surface_renderer`)
+- Added draw state that every draw but `clear()` follows, in this order: `set_alpha_test(bool)`
+  skips source pixels that are not fully opaque (the draw colour, or a blended surface's or a
+  gradient's own); `set_draw_alpha_mod(uint8_t)` scales the alpha of what remains, as SDL
+  modulates a texture's alpha; `set_draw_function(f)` makes each pixel's colour from its place,
+  the colour drawn and the colour held, in place of the blend mode, called once per pixel.
+  While it runs, the renderer refuses to draw and to change its draw function, index table or
+  line style; it may draw on other renderers.
+- Added, for indexed surfaces: `set_draw_index(uint8_t)` draws a palette index as it is, and
+  `set_draw_index_table()` writes what an `index_table` gives for the index drawn and the index
+  a pixel holds, in place of the blend mode; an indexed blended surface is looked up by its own
+  indices where the surface drawn on holds them, else by the palette index nearest its colour.
+  Where an antialiased edge covers part of a pixel, an index is written if it covers at least
+  half.
+- Added `video/index_table.hh`: 256 by 256 indices, a value type; the default copies indices
+  exactly; `translucent()`, `shade()`, `recolor()` and `from_function()` build one from a
+  palette of up to 256 colours.
+
 #### Typed coordinate spaces
 - Added `utility/coordinate_spaces.hh`: coordinates tagged with their space (`display`,
   `window`, `render`, `output`, `texel`, `normalized`, or a library's own) and kind (`pos`,

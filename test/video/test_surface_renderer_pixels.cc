@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <sdlpp/video/index_table.hh>
 #include <sdlpp/video/surface_renderer.hh>
 
 #include <SDL3/SDL.h>
@@ -12,7 +13,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -44,8 +47,8 @@ namespace {
     }
 
     // A surface whose every pixel holds a colour of its own, edge values among them.
-    void fill_destination(SDL_Surface* s) {
-        std::mt19937 gen(11);
+    void fill_destination(SDL_Surface* s, unsigned seed = 11) {
+        std::mt19937 gen(seed);
         std::uniform_int_distribution<int> byte(0, 255);
         const SDL_PixelFormatDetails* details = SDL_GetPixelFormatDetails(s->format);
         const SDL_Palette* palette = SDL_GetSurfacePalette(s);
@@ -498,5 +501,1102 @@ TEST_SUITE("surface_renderer pixels") {
                 CHECK(bytes(blended.get_surface()) == bytes(pointed.get_surface()));
             }
         }
+    }
+}
+
+namespace {
+    [[nodiscard]] channels of(const color& c) {
+        return {c.r, c.g, c.b, c.a};
+    }
+
+    [[nodiscard]] channels of(const SDL_Color& c) {
+        return {c.r, c.g, c.b, c.a};
+    }
+
+    [[nodiscard]] color to_color(channels c) {
+        return color{static_cast<uint8_t>(c.r), static_cast<uint8_t>(c.g), static_cast<uint8_t>(c.b),
+                     static_cast<uint8_t>(c.a)};
+    }
+
+    [[nodiscard]] bool same(channels p, channels q) {
+        return p.r == q.r && p.g == q.g && p.b == q.b && p.a == q.a;
+    }
+
+    [[nodiscard]] std::vector<channels> colors_of(SDL_Surface* s) {
+        std::vector<channels> out;
+        for (int y = 0; y < s->h; ++y) {
+            for (int x = 0; x < s->w; ++x) {
+                Uint8 r, g, b, a;
+                REQUIRE(SDL_ReadSurfacePixel(s, x, y, &r, &g, &b, &a));
+                out.push_back({r, g, b, a});
+            }
+        }
+        return out;
+    }
+
+    // The colour @p s reads back once @p c is stored in its format, as SDL maps and reads it.
+    [[nodiscard]] channels stored_as(SDL_Surface* s, channels c) {
+        const Uint32 value = SDL_MapSurfaceRGBA(s, static_cast<Uint8>(c.r), static_cast<Uint8>(c.g),
+                                                static_cast<Uint8>(c.b), static_cast<Uint8>(c.a));
+        Uint8 r, g, b, a;
+        SDL_GetRGBA(value, SDL_GetPixelFormatDetails(s->format), SDL_GetSurfacePalette(s), &r, &g, &b, &a);
+        return {r, g, b, a};
+    }
+
+    // The palette index SDL matches to @p c.
+    [[nodiscard]] unsigned nearest_index(const SDL_Palette* palette, channels c) {
+        return SDL_MapRGBA(SDL_GetPixelFormatDetails(SDL_PIXELFORMAT_INDEX8), palette, static_cast<Uint8>(c.r),
+                           static_cast<Uint8>(c.g), static_cast<Uint8>(c.b), static_cast<Uint8>(c.a));
+    }
+
+    // The index at (x, y) of an indexed surface, read from its bytes.
+    [[nodiscard]] unsigned index_at(const SDL_Surface* s, int x, int y) {
+        const int bits = SDL_BITSPERPIXEL(s->format);
+        const auto* row = static_cast<const uint8_t*>(s->pixels) + static_cast<std::ptrdiff_t>(y) * s->pitch;
+        if (bits == 8) {
+            return row[x];
+        }
+        const int bit = x * bits;
+        const bool lsb_first = SDL_PIXELORDER(s->format) == SDL_BITMAPORDER_4321;
+        const int shift = lsb_first ? bit % 8 : 8 - bits - bit % 8;
+        return (static_cast<unsigned>(row[bit / 8]) >> shift) & ((1u << bits) - 1u);
+    }
+
+    void put_index(SDL_Surface* s, int x, int y, unsigned v) {
+        const int bits = SDL_BITSPERPIXEL(s->format);
+        auto* row = static_cast<uint8_t*>(s->pixels) + static_cast<std::ptrdiff_t>(y) * s->pitch;
+        if (bits == 8) {
+            row[x] = static_cast<uint8_t>(v);
+            return;
+        }
+        const int bit = x * bits;
+        const bool lsb_first = SDL_PIXELORDER(s->format) == SDL_BITMAPORDER_4321;
+        const int shift = lsb_first ? bit % 8 : 8 - bits - bit % 8;
+        const unsigned mask = ((1u << bits) - 1u) << shift;
+        row[bit / 8] = static_cast<uint8_t>((row[bit / 8] & ~mask) | ((v << shift) & mask));
+    }
+
+    [[nodiscard]] std::vector<unsigned> indices_of(const SDL_Surface* s) {
+        std::vector<unsigned> out;
+        for (int y = 0; y < s->h; ++y) {
+            for (int x = 0; x < s->w; ++x) {
+                out.push_back(index_at(s, x, y));
+            }
+        }
+        return out;
+    }
+
+    // Indices below @p count at random at every pixel.
+    void fill_indices(SDL_Surface* s, unsigned count, unsigned seed) {
+        std::mt19937 gen(seed);
+        std::uniform_int_distribution<unsigned> pick(0, count - 1);
+        for (int y = 0; y < s->h; ++y) {
+            for (int x = 0; x < s->w; ++x) {
+                put_index(s, x, y, pick(gen));
+            }
+        }
+    }
+
+    // A palette whose colours all differ but for entry 5, the same as entry 2; entry 7 is
+    // translucent.
+    void give_twin_palette(SDL_Surface* s) {
+        SDL_Palette* palette = SDL_CreateSurfacePalette(s);
+        REQUIRE(palette != nullptr);
+        std::vector<SDL_Color> entries;
+        for (int i = 0; i < palette->ncolors; ++i) {
+            entries.push_back(SDL_Color{static_cast<Uint8>(i * 255 / std::max(palette->ncolors - 1, 1)),
+                                        static_cast<Uint8>(255 - i), static_cast<Uint8>(i * 7), 255});
+        }
+        if (palette->ncolors > 7) {
+            entries[5] = entries[2];
+            entries[7].a = 100;
+        }
+        REQUIRE(SDL_SetPaletteColors(palette, entries.data(), 0, palette->ncolors));
+    }
+
+    using draw_call = std::function<expected<void, std::string>(surface_renderer&)>;
+
+    struct shape {
+        const char* name;
+        bool antialiased;
+        draw_call draw;
+    };
+
+    // Shapes of every kind, some naming pixels more than once on their way.
+    [[nodiscard]] std::vector<shape> shapes() {
+        const auto styled = [](line_style style, point_i from, point_i to, float width) -> draw_call {
+            return [=](surface_renderer& r) -> expected<void, std::string> {
+                REQUIRE(r.set_line_style(style));
+                auto drawn = r.draw_line_thick(from, to, width);
+                REQUIRE(r.set_line_style(line_style::solid()));
+                return drawn;
+            };
+        };
+        return {
+            {"rect", false, [](surface_renderer& r) { return r.draw_rect(rect_i{3, 4, 6, 4}); }},
+            {"filled rect", false, [](surface_renderer& r) { return r.fill_rect(rect_i{30, 4, 9, 7}); }},
+            {"polygon", false, [](surface_renderer& r) {
+                return r.draw_polygon(std::vector<point_i>{{2, 2}, {40, 5}, {20, 40}, {5, 20}});
+            }},
+            {"filled polygon", false, [](surface_renderer& r) {
+                return r.fill_polygon(std::vector<point_i>{{2, 2}, {40, 5}, {20, 40}, {30, 20}, {5, 20}});
+            }},
+            {"thick arrow", false, [](surface_renderer& r) {
+                return r.draw_arrow(point_i{5, 5}, point_i{40, 30}, 12.0f, 30.0f, 3.0f);
+            }},
+            {"thick cross", false, [](surface_renderer& r) { return r.draw_cross(point_i{20, 20}, 9.0f, 3.0f); }},
+            {"cubic curve", false, [](surface_renderer& r) {
+                return r.draw_bezier_cubic(point_i{2, 40}, point_i{10, -20}, point_i{50, 60}, point_i{60, 5});
+            }},
+            {"catmull-rom", false, [](surface_renderer& r) {
+                return r.draw_catmull_rom(std::vector<point_i>{{2, 40}, {10, 2}, {30, 45}, {50, 2}, {60, 40}});
+            }},
+            {"filled ellipse", false, [](surface_renderer& r) { return r.fill_ellipse(point_i{30, 24}, 25, 9); }},
+            {"wrapping arc", false, [](surface_renderer& r) {
+                return r.draw_ellipse_arc(point_i{30, 24}, 17, 17, 5.0f, 2.0f);
+            }},
+            {"dashed line", false, [](surface_renderer& r) {
+                return r.draw_line_dashed(point_i{2, 3}, point_i{60, 40}, 3.0f, 1.0f);
+            }},
+            {"thick dashes that touch", false, styled(line_style::dashed(4.0f, 0.5f), {2, 3}, {60, 40}, 5.0f)},
+            {"thick dots that overlap", false, styled(line_style::dotted(2.0f), {2, 3}, {60, 40}, 7.0f)},
+            {"antialiased line", true, [](surface_renderer& r) {
+                return r.draw_line_aa(point_f{2.3f, 3.6f}, point_f{60.2f, 40.7f});
+            }},
+            {"antialiased polygon", true, [](surface_renderer& r) {
+                return r.draw_polygon_aa(
+                    std::vector<point_f>{{2.5f, 2.2f}, {40.1f, 5.7f}, {20.4f, 40.0f}, {5.0f, 20.3f}});
+            }},
+        };
+    }
+
+    // What @p draw lights: drawn opaque white over black with no blending on a w by h ARGB8888
+    // surface, each pixel's red. A pixel an edge covers in part holds 255 times the coverage,
+    // rounded: the coverage scales the alpha, and white at that alpha over black is it.
+    [[nodiscard]] std::vector<unsigned> reference(int w, int h, const draw_call& draw) {
+        surface_renderer r(w, h, SDL_PIXELFORMAT_ARGB8888);
+        REQUIRE(r.set_draw_color(color{0, 0, 0, 255}));
+        REQUIRE(r.clear());
+        REQUIRE(r.set_draw_color(color{255, 255, 255, 255}));
+        REQUIRE(draw(r));
+        std::vector<unsigned> out;
+        for (const channels& c : colors_of(r.get_surface())) {
+            out.push_back(c.r);
+        }
+        return out;
+    }
+}
+
+TEST_SUITE("surface_renderer pixel modes") {
+    TEST_CASE("the alpha test skips source pixels not fully opaque; the draw alpha mod scales what remains") {
+        const std::array<uint8_t, 4> mods{255, 0, 128, 200};
+        const std::vector<color> colours = sources();
+        for (const SDL_PixelFormat format : {SDL_PIXELFORMAT_ARGB8888, SDL_PIXELFORMAT_INDEX8}) {
+            CAPTURE(name_of(format));
+            surface_renderer painter(side, side, format);
+            SDL_Surface* s = painter.get_surface();
+            REQUIRE(s != nullptr);
+            if (SDL_ISPIXELFORMAT_INDEXED(format)) {
+                give_palette(s);
+            }
+            fill_destination(s);
+            const std::vector<uint8_t> start = bytes(s);
+            const std::vector<channels> held = colors_of(s);
+            // A surface blended on it, of colours of every kind.
+            surface_renderer source(side, side, SDL_PIXELFORMAT_ARGB8888);
+            fill_destination(source.get_surface(), 5);
+            const std::vector<channels> own = colors_of(source.get_surface());
+            for (const blend_mode mode : modes) {
+                for (const bool test : {false, true}) {
+                    for (const uint8_t mod : mods) {
+                        CAPTURE(static_cast<int>(mode));
+                        CAPTURE(test);
+                        CAPTURE(int{mod});
+                        REQUIRE(painter.set_draw_blend_mode(mode));
+                        REQUIRE(painter.set_alpha_test(test));
+                        REQUIRE(painter.set_draw_alpha_mod(mod));
+                        const auto expect = [&](channels src, channels dst) {
+                            if (test && src.a < 255) {
+                                return dst;
+                            }
+                            src.a = src.a * mod / 255;
+                            return stored_as(s, sdl_draw(src, dst, mode));
+                        };
+                        const auto wrong = [&](const auto& source_at) {
+                            const std::vector<channels> got = colors_of(s);
+                            int count = 0;
+                            for (std::size_t i = 0; i < got.size(); ++i) {
+                                count += same(got[i], expect(source_at(i), held[i])) ? 0 : 1;
+                            }
+                            return count;
+                        };
+                        for (std::size_t i = 0; i < colours.size(); i += 3) {
+                            CAPTURE(i);
+                            restore(s, start);
+                            REQUIRE(painter.set_draw_color(colours[i]));
+                            REQUIRE(painter.fill_rect(rect_i{0, 0, side, side}));
+                            CHECK(wrong([&](std::size_t) { return of(colours[i]); }) == 0);
+                        }
+                        restore(s, start);
+                        REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, mode));
+                        CHECK(wrong([&](std::size_t k) { return own[k]; }) == 0);
+                    }
+                }
+            }
+        }
+    }
+
+    TEST_CASE("an edge covering part of a pixel scales the alpha the draw alpha mod left") {
+        for (const blend_mode mode : {blend_mode::blend, blend_mode::add, blend_mode::none}) {
+            CAPTURE(static_cast<int>(mode));
+            for (const shape& sh : shapes()) {
+                if (!sh.antialiased) {
+                    continue;
+                }
+                CAPTURE(sh.name);
+                surface_renderer modded(64, 48, SDL_PIXELFORMAT_ARGB8888);
+                surface_renderer plain(64, 48, SDL_PIXELFORMAT_ARGB8888);
+                fill_destination(modded.get_surface());
+                fill_destination(plain.get_surface());
+                REQUIRE(modded.set_draw_blend_mode(mode));
+                REQUIRE(plain.set_draw_blend_mode(mode));
+                REQUIRE(modded.set_draw_alpha_mod(150));
+                REQUIRE(modded.set_draw_color(color{200, 100, 50, 180}));
+                REQUIRE(plain.set_draw_color(color{200, 100, 50, 180 * 150 / 255}));
+                REQUIRE(sh.draw(modded));
+                REQUIRE(sh.draw(plain));
+                CHECK(bytes(modded.get_surface()) == bytes(plain.get_surface()));
+                // A colour the alpha test refuses draws nothing, its edges either.
+                const std::vector<uint8_t> before = bytes(modded.get_surface());
+                REQUIRE(modded.set_alpha_test(true));
+                REQUIRE(sh.draw(modded));
+                CHECK(bytes(modded.get_surface()) == before);
+            }
+        }
+    }
+
+    TEST_CASE("a draw function makes each pixel's colour from its place, the colour drawn and the colour held") {
+        for (const SDL_PixelFormat format : {SDL_PIXELFORMAT_ARGB8888, SDL_PIXELFORMAT_RGB565,
+                                             SDL_PIXELFORMAT_INDEX8, SDL_PIXELFORMAT_INDEX4MSB}) {
+            CAPTURE(name_of(format));
+            surface_renderer painter(side, side, format);
+            SDL_Surface* s = painter.get_surface();
+            REQUIRE(s != nullptr);
+            if (SDL_ISPIXELFORMAT_INDEXED(format)) {
+                give_palette(s);
+                fill_indices(s, 1u << SDL_BITSPERPIXEL(format), 4);
+            } else {
+                fill_destination(s);
+            }
+            const std::vector<uint8_t> start = bytes(s);
+            const std::vector<channels> held = colors_of(s);
+            const auto f = [](int x, int y, const color& src, const color& dst) {
+                return color{static_cast<uint8_t>(x * 3), static_cast<uint8_t>(y * 5),
+                             static_cast<uint8_t>(src.r ^ dst.r), static_cast<uint8_t>(src.a + dst.g)};
+            };
+            // In place of the blend mode, given the colour with its alpha modded.
+            REQUIRE(painter.set_draw_blend_mode(blend_mode::add));
+            REQUIRE(painter.set_draw_alpha_mod(200));
+            REQUIRE(painter.set_draw_color(color{10, 200, 30, 180}));
+            REQUIRE(painter.set_draw_function(f));
+            CHECK(static_cast<bool>(painter.get_draw_function()));
+            REQUIRE(painter.fill_rect(rect_i{5, 7, 20, 11}));
+            const color modded{10, 200, 30, 180 * 200 / 255};
+            std::vector<channels> got = colors_of(s);
+            int wrong = 0;
+            for (int y = 0; y < side; ++y) {
+                for (int x = 0; x < side; ++x) {
+                    const std::size_t k = static_cast<std::size_t>(y * side + x);
+                    const bool inside = x >= 5 && x < 25 && y >= 7 && y < 18;
+                    const channels want = inside ? stored_as(s, of(f(x, y, modded, to_color(held[k])))) : held[k];
+                    wrong += same(got[k], want) ? 0 : 1;
+                }
+            }
+            CHECK(wrong == 0);
+
+            // A blended surface's and a gradient's own colours, the alpha test first.
+            surface_renderer source(side, side, SDL_PIXELFORMAT_ARGB8888);
+            fill_destination(source.get_surface(), 5);
+            const std::vector<channels> own = colors_of(source.get_surface());
+            const auto copy = [](int, int, const color& src, const color&) { return src; };
+            REQUIRE(painter.set_draw_function(copy));
+            REQUIRE(painter.set_draw_alpha_mod(255));
+            REQUIRE(painter.set_alpha_test(true));
+            restore(s, start);
+            REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::blend));
+            got = colors_of(s);
+            wrong = 0;
+            for (std::size_t k = 0; k < got.size(); ++k) {
+                wrong += same(got[k], own[k].a < 255 ? held[k] : stored_as(s, own[k])) ? 0 : 1;
+            }
+            CHECK(wrong == 0);
+            REQUIRE(painter.set_alpha_test(false));
+            restore(s, start);
+            const color c1{255, 0, 0, 10}, c2{0, 255, 0, 120}, c3{0, 0, 255, 200}, c4{9, 9, 9, 255};
+            REQUIRE(painter.fill_rect_gradient(rect_i{2, 3, 40, 30}, c1, c2, c3, c4));
+            surface_renderer unblended(side, side, format);
+            if (SDL_ISPIXELFORMAT_INDEXED(format)) {
+                give_palette(unblended.get_surface());
+            }
+            restore(unblended.get_surface(), start);
+            REQUIRE(unblended.fill_rect_gradient(rect_i{2, 3, 40, 30}, c1, c2, c3, c4));
+            CHECK(bytes(s) == bytes(unblended.get_surface()));
+
+            // clear() fills with the draw colour as it is.
+            REQUIRE(painter.set_draw_alpha_mod(10));
+            REQUIRE(painter.set_alpha_test(true));
+            REQUIRE(painter.clear());
+            got = colors_of(s);
+            CHECK(std::all_of(got.begin(), got.end(), [&](channels c) {
+                return same(c, stored_as(s, of(color{10, 200, 30, 180})));
+            }));
+            // An empty function returns to the blend mode.
+            REQUIRE(painter.set_draw_function({}));
+            CHECK_FALSE(static_cast<bool>(painter.get_draw_function()));
+        }
+    }
+
+    TEST_CASE("a draw function is called once for each pixel a shape writes") {
+        constexpr int w = 64;
+        constexpr int h = 48;
+        surface_renderer painter(w, h, SDL_PIXELFORMAT_ARGB8888);
+        std::vector<int> calls(w * h);
+        REQUIRE(painter.set_draw_function([&](int x, int y, const color&, const color& held) {
+            REQUIRE((x >= 0 && x < w && y >= 0 && y < h));
+            ++calls[static_cast<std::size_t>(y * w + x)];
+            return held;
+        }));
+        for (const shape& sh : shapes()) {
+            CAPTURE(sh.name);
+            std::fill(calls.begin(), calls.end(), 0);
+            REQUIRE(sh.draw(painter));
+            const std::vector<unsigned> lit = reference(w, h, sh.draw);
+            int twice = 0;
+            int missed = 0;
+            int extra = 0;
+            for (std::size_t k = 0; k < calls.size(); ++k) {
+                twice += calls[k] > 1 ? 1 : 0;
+                missed += lit[k] > 0 && calls[k] == 0 ? 1 : 0;
+                // An edge covering a pixel too little to show is still the function's to colour.
+                extra += !sh.antialiased && lit[k] == 0 && calls[k] > 0 ? 1 : 0;
+            }
+            CHECK(std::count(lit.begin(), lit.end(), 0u) < static_cast<long>(lit.size()));
+            CHECK(twice == 0);
+            CHECK(missed == 0);
+            CHECK(extra == 0);
+        }
+    }
+
+    TEST_CASE("a draw function is given the share of a pixel an edge covers as the alpha drawn") {
+        constexpr int w = 64;
+        constexpr int h = 48;
+        for (const shape& sh : shapes()) {
+            if (!sh.antialiased) {
+                continue;
+            }
+            CAPTURE(sh.name);
+            surface_renderer painter(w, h, SDL_PIXELFORMAT_ARGB8888);
+            REQUIRE(painter.set_draw_color(color{0, 0, 0, 255}));
+            REQUIRE(painter.clear());
+            REQUIRE(painter.set_draw_color(color{255, 255, 255, 255}));
+            REQUIRE(painter.set_draw_function([](int, int, const color& src, const color&) {
+                return color{src.a, 0, 0, 255};
+            }));
+            REQUIRE(sh.draw(painter));
+            std::vector<unsigned> got;
+            for (const channels& c : colors_of(painter.get_surface())) {
+                got.push_back(c.r);
+            }
+            CHECK(got == reference(w, h, sh.draw));
+        }
+    }
+
+    TEST_CASE("an exception from the draw function ends the draw, the surface unlocked") {
+        surface_renderer painter(16, 16, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Surface* s = painter.get_surface();
+        REQUIRE(s != nullptr);
+        // SDL encodes the surface at its first blit, and it is locked to be drawn on from then.
+        REQUIRE(SDL_SetSurfaceRLE(s, true));
+        SDL_Surface* other = SDL_CreateSurface(16, 16, SDL_PIXELFORMAT_ARGB8888);
+        REQUIRE(other != nullptr);
+        REQUIRE(SDL_BlitSurface(s, nullptr, other, nullptr));
+        SDL_DestroySurface(other);
+        REQUIRE(SDL_MUSTLOCK(s));
+        int calls = 0;
+        REQUIRE(painter.set_draw_function([&](int, int, const color&, const color&) {
+            if (++calls == 10) {
+                throw std::runtime_error("stop");
+            }
+            return color{9, 9, 9, 255};
+        }));
+        CHECK_THROWS_AS((void)painter.fill_rect(rect_i{0, 0, 16, 16}), std::runtime_error);
+        CHECK((s->flags & SDL_SURFACE_LOCKED) == 0u);
+        const std::vector<channels> got = colors_of(s);
+        CHECK(std::count_if(got.begin(), got.end(), [](channels c) { return same(c, {9, 9, 9, 255}); }) == 9);
+        REQUIRE(painter.set_draw_function({}));
+        REQUIRE(painter.fill_rect(rect_i{0, 0, 16, 16}));
+        const std::vector<channels> after = colors_of(s);
+        CHECK(std::all_of(after.begin(), after.end(), [](channels c) { return same(c, {255, 255, 255, 255}); }));
+    }
+
+    TEST_CASE("a draw index is written as it is, whatever the rest of the draw state says") {
+        surface_renderer painter(side, side, SDL_PIXELFORMAT_INDEX8);
+        SDL_Surface* s = painter.get_surface();
+        REQUIRE(s != nullptr);
+        give_twin_palette(s);
+        fill_indices(s, 256, 2);
+        const std::vector<unsigned> start = indices_of(s);
+        CHECK_FALSE(painter.get_draw_index()->has_value());
+        // Entry 7 is translucent, and the alpha test, the alpha mod, the function and the mode
+        // play no part.
+        REQUIRE(painter.set_draw_index(7));
+        REQUIRE(painter.set_draw_blend_mode(blend_mode::add));
+        REQUIRE(painter.set_alpha_test(true));
+        REQUIRE(painter.set_draw_alpha_mod(0));
+        REQUIRE(painter.set_draw_function([](int, int, const color&, const color&) { return color{1, 2, 3, 4}; }));
+        CHECK(**painter.get_draw_index() == 7);
+        REQUIRE(painter.fill_rect(rect_i{3, 4, 10, 6}));
+        std::vector<unsigned> got = indices_of(s);
+        int wrong = 0;
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const std::size_t k = static_cast<std::size_t>(y * side + x);
+                const bool inside = x >= 3 && x < 13 && y >= 4 && y < 10;
+                wrong += got[k] == (inside ? 7u : start[k]) ? 0 : 1;
+            }
+        }
+        CHECK(wrong == 0);
+        REQUIRE(painter.clear());
+        got = indices_of(s);
+        CHECK(std::all_of(got.begin(), got.end(), [](unsigned i) { return i == 7; }));
+
+        // Entry 5 is entry 2's colour: as an index it stays 5, as a colour it matches 2.
+        REQUIRE(painter.set_draw_index(5));
+        REQUIRE(painter.fill_rect(rect_i{0, 0, 4, 4}));
+        CHECK(index_at(s, 1, 1) == 5u);
+        REQUIRE(painter.set_draw_function({}));
+        REQUIRE(painter.set_draw_blend_mode(blend_mode::none));
+        REQUIRE(painter.set_draw_alpha_mod(255));
+        const SDL_Color twin = SDL_GetSurfacePalette(s)->colors[5];
+        REQUIRE(painter.set_draw_color(color{twin.r, twin.g, twin.b, twin.a}));
+        CHECK_FALSE(painter.get_draw_index()->has_value());
+        REQUIRE(painter.fill_rect(rect_i{0, 0, 4, 4}));
+        CHECK(index_at(s, 1, 1) == 2u);
+    }
+
+    TEST_CASE("a draw index lands on the pixels the shape lights, on every indexed format") {
+        const std::array<SDL_PixelFormat, 7> formats{SDL_PIXELFORMAT_INDEX8, SDL_PIXELFORMAT_INDEX1MSB,
+                                                     SDL_PIXELFORMAT_INDEX1LSB, SDL_PIXELFORMAT_INDEX2MSB,
+                                                     SDL_PIXELFORMAT_INDEX2LSB, SDL_PIXELFORMAT_INDEX4MSB,
+                                                     SDL_PIXELFORMAT_INDEX4LSB};
+        constexpr int w = 64;
+        constexpr int h = 48;
+        for (const SDL_PixelFormat format : formats) {
+            CAPTURE(name_of(format));
+            const unsigned count = 1u << SDL_BITSPERPIXEL(format);
+            surface_renderer painter(w, h, format);
+            SDL_Surface* s = painter.get_surface();
+            REQUIRE(s != nullptr);
+            give_palette(s);
+            for (const shape& sh : shapes()) {
+                CAPTURE(sh.name);
+                fill_indices(s, count, 8);
+                const std::vector<unsigned> start = indices_of(s);
+                REQUIRE(painter.set_draw_index(static_cast<uint8_t>(count - 1)));
+                REQUIRE(sh.draw(painter));
+                const std::vector<unsigned> got = indices_of(s);
+                const std::vector<unsigned> lit = reference(w, h, sh.draw);
+                // Indices do not mix: an edge covering half a pixel or more writes it.
+                int wrong = 0;
+                for (std::size_t k = 0; k < got.size(); ++k) {
+                    wrong += got[k] == (lit[k] >= 128 ? count - 1 : start[k]) ? 0 : 1;
+                }
+                CHECK(wrong == 0);
+            }
+            // Only indices the format holds, and only on indexed surfaces.
+            REQUIRE(painter.set_draw_index(1));
+            if (count < 256) {
+                CHECK_FALSE(painter.set_draw_index(static_cast<uint8_t>(count)));
+                CHECK(**painter.get_draw_index() == 1);
+            }
+        }
+        surface_renderer rgba(4, 4, SDL_PIXELFORMAT_ARGB8888);
+        CHECK_FALSE(rgba.set_draw_index(0));
+        CHECK_FALSE(rgba.get_draw_index()->has_value());
+    }
+
+    TEST_CASE("an index is written where an edge covers half a pixel or more") {
+        surface_renderer painter(side, side, SDL_PIXELFORMAT_INDEX8);
+        SDL_Surface* s = painter.get_surface();
+        REQUIRE(s != nullptr);
+        give_palette(s);
+        for (const bool through_table : {false, true}) {
+            CAPTURE(through_table);
+            REQUIRE(painter.set_draw_index_table(std::nullopt));
+            REQUIRE(painter.set_draw_index(0));
+            REQUIRE(painter.clear());
+            if (through_table) {
+                REQUIRE(painter.set_draw_index_table(index_table{}));
+            }
+            REQUIRE(painter.set_draw_index(5));
+            // A line along the border of two rows covers each of them by half.
+            REQUIRE(painter.draw_line_aa(point_f{2.0f, 6.5f}, point_f{17.0f, 6.5f}));
+            for (int x = 4; x < 16; ++x) {
+                CAPTURE(x);
+                CHECK(index_at(s, x, 5) == 0u);
+                CHECK(index_at(s, x, 6) == 5u);
+                CHECK(index_at(s, x, 7) == 5u);
+                CHECK(index_at(s, x, 8) == 0u);
+            }
+        }
+    }
+
+    TEST_CASE("an index table gives the index a pixel holds once a draw meets it") {
+        surface_renderer painter(side, side, SDL_PIXELFORMAT_INDEX8);
+        SDL_Surface* s = painter.get_surface();
+        REQUIRE(s != nullptr);
+        give_palette(s);
+        const SDL_Palette* palette = SDL_GetSurfacePalette(s);
+        fill_indices(s, 256, 6);
+        const std::vector<uint8_t> start = bytes(s);
+        const std::vector<unsigned> held = indices_of(s);
+        index_table table;
+        std::mt19937 gen(9);
+        std::uniform_int_distribution<int> byte(0, 255);
+        for (int src = 0; src < 256; ++src) {
+            for (int dst = 0; dst < 256; ++dst) {
+                table.set(static_cast<uint8_t>(src), static_cast<uint8_t>(dst), static_cast<uint8_t>(byte(gen)));
+            }
+        }
+        REQUIRE(painter.set_draw_index_table(table));
+        REQUIRE(painter.get_draw_index_table() != nullptr);
+        CHECK(*painter.get_draw_index_table() == table);
+        const auto check_rect = [&](unsigned source) {
+            const std::vector<unsigned> got = indices_of(s);
+            int wrong = 0;
+            for (int y = 0; y < side; ++y) {
+                for (int x = 0; x < side; ++x) {
+                    const std::size_t k = static_cast<std::size_t>(y * side + x);
+                    const bool inside = x >= 3 && x < 33 && y >= 4 && y < 24;
+                    const unsigned want = inside ? table(static_cast<uint8_t>(source), static_cast<uint8_t>(held[k]))
+                                                 : held[k];
+                    wrong += got[k] == want ? 0 : 1;
+                }
+            }
+            return wrong;
+        };
+        // The draw index looked up.
+        REQUIRE(painter.set_draw_index(9));
+        REQUIRE(painter.fill_rect(rect_i{3, 4, 30, 20}));
+        CHECK(check_rect(9) == 0);
+        // A colour by its nearest index, its alpha not modded; the blend mode plays no part.
+        restore(s, start);
+        const color drawn{90, 30, 200, 77};
+        REQUIRE(painter.set_draw_color(drawn));
+        REQUIRE(painter.set_draw_alpha_mod(3));
+        REQUIRE(painter.set_draw_blend_mode(blend_mode::add));
+        REQUIRE(painter.fill_rect(rect_i{3, 4, 30, 20}));
+        CHECK(check_rect(nearest_index(palette, of(drawn))) == 0);
+        // clear() fills with the colour's nearest index, the table playing no part.
+        REQUIRE(painter.clear());
+        const std::vector<unsigned> cleared = indices_of(s);
+        const unsigned plain = nearest_index(palette, of(drawn));
+        CHECK(std::all_of(cleared.begin(), cleared.end(), [&](unsigned i) { return i == plain; }));
+        // nullopt returns to the blend mode.
+        REQUIRE(painter.reset_draw_index_table());
+        CHECK(painter.get_draw_index_table() == nullptr);
+    }
+
+    TEST_CASE("an index table is looked up once for each pixel a shape writes") {
+        constexpr int w = 64;
+        constexpr int h = 48;
+        surface_renderer painter(w, h, SDL_PIXELFORMAT_INDEX8);
+        SDL_Surface* s = painter.get_surface();
+        REQUIRE(s != nullptr);
+        give_palette(s);
+        // Each pixel's index goes up by one each time the table is looked up for it.
+        index_table step;
+        for (int src = 0; src < 256; ++src) {
+            for (int dst = 0; dst < 256; ++dst) {
+                step.set(static_cast<uint8_t>(src), static_cast<uint8_t>(dst), static_cast<uint8_t>(dst + 1));
+            }
+        }
+        REQUIRE(painter.set_draw_index_table(step));
+        for (const bool by_index : {true, false}) {
+            CAPTURE(by_index);
+            if (by_index) {
+                REQUIRE(painter.set_draw_index(3));
+            } else {
+                REQUIRE(painter.set_draw_color(color{1, 2, 3, 40}));
+            }
+            for (const shape& sh : shapes()) {
+                CAPTURE(sh.name);
+                fill_indices(s, 200, 12);
+                const std::vector<unsigned> start = indices_of(s);
+                REQUIRE(sh.draw(painter));
+                const std::vector<unsigned> got = indices_of(s);
+                const std::vector<unsigned> lit = reference(w, h, sh.draw);
+                int wrong = 0;
+                for (std::size_t k = 0; k < got.size(); ++k) {
+                    wrong += got[k] == start[k] + (lit[k] >= 128 ? 1u : 0u) ? 0 : 1;
+                }
+                CHECK(wrong == 0);
+            }
+        }
+    }
+
+    TEST_CASE("an index table looks up a blended surface's pixels by their own indices") {
+        constexpr int w = 32;
+        constexpr int h = 24;
+        surface_renderer painter(w, h, SDL_PIXELFORMAT_INDEX8);
+        surface_renderer source(w, h, SDL_PIXELFORMAT_INDEX8);
+        give_twin_palette(painter.get_surface());
+        give_twin_palette(source.get_surface());
+        fill_indices(painter.get_surface(), 16, 1);
+        fill_indices(source.get_surface(), 16, 2);
+        const std::vector<uint8_t> start = bytes(painter.get_surface());
+        const std::vector<unsigned> held = indices_of(painter.get_surface());
+        const std::vector<unsigned> own = indices_of(source.get_surface());
+        REQUIRE(std::count(own.begin(), own.end(), 5u) > 0);
+        REQUIRE(std::count(own.begin(), own.end(), 7u) > 0);
+        // The default table copies indices exactly, entry 5 too, though its colour is entry 2's.
+        REQUIRE(painter.set_draw_index_table(index_table{}));
+        REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::blend));
+        CHECK(indices_of(painter.get_surface()) == own);
+        // The alpha test first: entry 7 is translucent.
+        restore(painter.get_surface(), start);
+        REQUIRE(painter.set_alpha_test(true));
+        REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::blend));
+        std::vector<unsigned> got = indices_of(painter.get_surface());
+        int wrong = 0;
+        for (std::size_t k = 0; k < got.size(); ++k) {
+            wrong += got[k] == (own[k] == 7u ? held[k] : own[k]) ? 0 : 1;
+        }
+        CHECK(wrong == 0);
+        REQUIRE(painter.set_alpha_test(false));
+        // A surface of colours by each colour's nearest index.
+        surface_renderer colours(w, h, SDL_PIXELFORMAT_ARGB8888);
+        fill_destination(colours.get_surface(), 3);
+        const std::vector<channels> tint = colors_of(colours.get_surface());
+        const index_table table = index_table::recolor([] {
+            std::array<uint8_t, 256> to{};
+            for (std::size_t i = 0; i < to.size(); ++i) {
+                to[i] = static_cast<uint8_t>(255 - i);
+            }
+            return to;
+        }());
+        REQUIRE(painter.set_draw_index_table(table));
+        restore(painter.get_surface(), start);
+        REQUIRE(painter.blend_surface(colours, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::blend));
+        got = indices_of(painter.get_surface());
+        const SDL_Palette* palette = SDL_GetSurfacePalette(painter.get_surface());
+        wrong = 0;
+        for (std::size_t k = 0; k < got.size(); ++k) {
+            wrong += got[k] == 255u - nearest_index(palette, tint[k]) ? 0 : 1;
+        }
+        CHECK(wrong == 0);
+        // Onto itself, by the indices it held before.
+        restore(painter.get_surface(), start);
+        REQUIRE(painter.set_draw_index_table(index_table{}));
+        REQUIRE(painter.blend_surface(painter, std::optional<rect_i>{rect_i{0, 0, 16, 12}}, point_i{8, 6},
+                                      blend_mode::blend));
+        got = indices_of(painter.get_surface());
+        wrong = 0;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const bool inside = x >= 8 && x < 24 && y >= 6 && y < 18;
+                const unsigned want = inside ? held[static_cast<std::size_t>((y - 6) * w + (x - 8))]
+                                             : held[static_cast<std::size_t>(y * w + x)];
+                wrong += got[static_cast<std::size_t>(y * w + x)] == want ? 0 : 1;
+            }
+        }
+        CHECK(wrong == 0);
+    }
+
+    TEST_CASE("the draw function comes before an index table, a draw index before the function") {
+        surface_renderer painter(side, side, SDL_PIXELFORMAT_INDEX8);
+        SDL_Surface* s = painter.get_surface();
+        REQUIRE(s != nullptr);
+        give_palette(s);
+        fill_indices(s, 256, 3);
+        const std::vector<unsigned> held = indices_of(s);
+        const SDL_Color four = SDL_GetSurfacePalette(s)->colors[4];
+        std::array<uint8_t, 256> nine{};
+        nine.fill(9);
+        REQUIRE(painter.set_draw_index_table(index_table::recolor(nine)));
+        REQUIRE(painter.set_draw_function([&](int, int, const color&, const color&) {
+            return color{four.r, four.g, four.b, four.a};
+        }));
+        REQUIRE(painter.fill_rect(rect_i{0, 0, 4, 4}));
+        CHECK(index_at(s, 2, 2) == 4u);
+        // So too for a blended surface's pixels, indexed or not, and a gradient's.
+        surface_renderer indexed_source(4, 4, SDL_PIXELFORMAT_INDEX8);
+        give_palette(indexed_source.get_surface());
+        fill_indices(indexed_source.get_surface(), 256, 5);
+        surface_renderer rgba_source(4, 4, SDL_PIXELFORMAT_ARGB8888);
+        REQUIRE(rgba_source.set_draw_color(color{10, 200, 30, 255}));
+        REQUIRE(rgba_source.clear());
+        REQUIRE(painter.blend_surface(indexed_source, std::optional<rect_i>{}, point_i{4, 0}));
+        REQUIRE(painter.blend_surface(rgba_source, std::optional<rect_i>{}, point_i{8, 0}));
+        REQUIRE(painter.fill_rect_gradient(rect_i{12, 0, 4, 4}, color{1, 2, 3, 255}, color{90, 80, 70, 255},
+                                           color{200, 10, 100, 255}, color{5, 250, 5, 255}));
+        for (int x = 4; x < 16; ++x) {
+            CAPTURE(x);
+            CHECK(index_at(s, x, 2) == 4u);
+        }
+        REQUIRE(painter.set_draw_index(6));
+        REQUIRE(painter.fill_rect(rect_i{0, 0, 4, 4}));
+        CHECK(index_at(s, 2, 2) == 9u);
+        REQUIRE(painter.reset_draw_index_table());
+        REQUIRE(painter.fill_rect(rect_i{0, 0, 4, 4}));
+        CHECK(index_at(s, 2, 2) == 6u);
+        CHECK(index_at(s, 5, 5) == held[static_cast<std::size_t>(5 * side + 5)]);
+    }
+
+    TEST_CASE("an index table is for indexed surfaces, and gives only indices their format holds") {
+        surface_renderer rgba(4, 4, SDL_PIXELFORMAT_ARGB8888);
+        CHECK_FALSE(rgba.set_draw_index_table(index_table{}));
+        CHECK(rgba.set_draw_index_table(std::nullopt));
+        CHECK(rgba.get_draw_index_table() == nullptr);
+
+        surface_renderer painter(side, side, SDL_PIXELFORMAT_INDEX4LSB);
+        SDL_Surface* s = painter.get_surface();
+        REQUIRE(s != nullptr);
+        give_palette(s);
+        // Past the format's indices, entries are never looked up.
+        index_table table = *index_table::translucent(const_palette_ref(SDL_GetSurfacePalette(s)), 128);
+        table.set(20, 3, 200);
+        REQUIRE(painter.set_draw_index_table(table));
+        const index_table accepted = table;
+        table.set(1, 2, 16);
+        CHECK_FALSE(painter.set_draw_index_table(table));
+        // The refused table leaves the one set before.
+        CHECK(*painter.get_draw_index_table() == accepted);
+        fill_indices(s, 16, 4);
+        const std::vector<unsigned> held = indices_of(s);
+        REQUIRE(painter.set_draw_index(3));
+        REQUIRE(painter.fill_rect(rect_i{0, 0, side, side}));
+        const std::vector<unsigned> got = indices_of(s);
+        const index_table& set = *painter.get_draw_index_table();
+        int wrong = 0;
+        for (std::size_t k = 0; k < got.size(); ++k) {
+            wrong += got[k] == set(3, static_cast<uint8_t>(held[k])) ? 0 : 1;
+        }
+        CHECK(wrong == 0);
+    }
+
+    TEST_CASE("the index table makers match the colours they make to the palette") {
+        SDL_Palette* palette = SDL_CreatePalette(16);
+        REQUIRE(palette != nullptr);
+        std::vector<SDL_Color> entries;
+        std::mt19937 gen(21);
+        std::uniform_int_distribution<int> byte(0, 255);
+        for (int i = 0; i < 16; ++i) {
+            const auto a = static_cast<Uint8>(i == 0 ? 0 : (i < 12 ? 255 : byte(gen)));
+            entries.push_back(SDL_Color{static_cast<Uint8>(byte(gen)), static_cast<Uint8>(byte(gen)),
+                                        static_cast<Uint8>(byte(gen)), a});
+        }
+        REQUIRE(SDL_SetPaletteColors(palette, entries.data(), 0, 16));
+        const const_palette_ref ref(palette);
+        const auto each = [](const index_table& table, auto&& want) {
+            int wrong = 0;
+            for (unsigned src = 0; src < 256; ++src) {
+                for (unsigned dst = 0; dst < 256; ++dst) {
+                    const unsigned got = table(static_cast<uint8_t>(src), static_cast<uint8_t>(dst));
+                    wrong += got == (src < 16 && dst < 16 ? want(src, dst) : dst) ? 0 : 1;
+                }
+            }
+            return wrong;
+        };
+        auto translucent = index_table::translucent(ref, 100);
+        REQUIRE(translucent);
+        CHECK(each(*translucent, [&](unsigned src, unsigned dst) {
+            channels from = of(entries[src]);
+            from.a = from.a * 100 / 255;
+            return nearest_index(palette, sdl_draw(from, of(entries[dst]), blend_mode::blend));
+        }) == 0);
+        const auto halve = [](const color& c) {
+            return color{static_cast<uint8_t>(c.r / 2), static_cast<uint8_t>(c.g / 2), static_cast<uint8_t>(c.b / 2),
+                         c.a};
+        };
+        auto shaded = index_table::shade(ref, halve);
+        REQUIRE(shaded);
+        CHECK(each(*shaded, [&](unsigned, unsigned dst) {
+            return nearest_index(palette, of(halve(color{entries[dst].r, entries[dst].g, entries[dst].b,
+                                                         entries[dst].a})));
+        }) == 0);
+        const auto mix = [](const color& src, const color& dst) {
+            return color{src.r, dst.g, static_cast<uint8_t>((src.b + dst.b) / 2), 255};
+        };
+        auto mixed = index_table::from_function(ref, mix);
+        REQUIRE(mixed);
+        CHECK(each(*mixed, [&](unsigned src, unsigned dst) {
+            const SDL_Color& p = entries[src];
+            const SDL_Color& q = entries[dst];
+            return nearest_index(palette, of(mix(color{p.r, p.g, p.b, p.a}, color{q.r, q.g, q.b, q.a})));
+        }) == 0);
+        // recolor knows no palette: every entry is the source's new index.
+        std::array<uint8_t, 256> to{};
+        for (std::size_t i = 0; i < to.size(); ++i) {
+            to[i] = static_cast<uint8_t>(i * 7 + 1);
+        }
+        const index_table recolored = index_table::recolor(to);
+        const index_table copied;
+        int wrong = 0;
+        for (unsigned src = 0; src < 256; ++src) {
+            for (unsigned dst = 0; dst < 256; ++dst) {
+                wrong += recolored(static_cast<uint8_t>(src), static_cast<uint8_t>(dst)) == to[src] ? 0 : 1;
+                wrong += copied(static_cast<uint8_t>(src), static_cast<uint8_t>(dst)) == src ? 0 : 1;
+                wrong += recolored.row(static_cast<uint8_t>(src))[dst] == to[src] ? 0 : 1;
+            }
+        }
+        CHECK(wrong == 0);
+        CHECK_FALSE(index_table::translucent(const_palette_ref(), 1));
+        CHECK_FALSE(index_table::shade(const_palette_ref(), halve));
+        CHECK_FALSE(index_table::from_function(const_palette_ref(), mix));
+        SDL_DestroyPalette(palette);
+    }
+
+    TEST_CASE("a translucent table stores what drawing in blend with that alpha mod stores") {
+        surface_renderer tabled(side, side, SDL_PIXELFORMAT_INDEX8);
+        surface_renderer blended(side, side, SDL_PIXELFORMAT_INDEX8);
+        give_palette(tabled.get_surface());
+        give_palette(blended.get_surface());
+        fill_indices(tabled.get_surface(), 256, 17);
+        restore(blended.get_surface(), bytes(tabled.get_surface()));
+        const SDL_Palette* palette = SDL_GetSurfacePalette(tabled.get_surface());
+        auto table = index_table::translucent(const_palette_ref(palette), 90);
+        REQUIRE(table);
+        REQUIRE(tabled.set_draw_index_table(*table));
+        REQUIRE(blended.set_draw_blend_mode(blend_mode::blend));
+        REQUIRE(blended.set_draw_alpha_mod(90));
+        for (const uint8_t index : {uint8_t{0}, uint8_t{40}, uint8_t{130}, uint8_t{255}}) {
+            const SDL_Color& c = palette->colors[index];
+            REQUIRE(tabled.set_draw_index(index));
+            REQUIRE(blended.set_draw_color(color{c.r, c.g, c.b, c.a}));
+            const rect_i area{index / 8, index / 16, 30, 20};
+            REQUIRE(tabled.fill_rect(area));
+            REQUIRE(blended.fill_rect(area));
+        }
+        CHECK(bytes(tabled.get_surface()) == bytes(blended.get_surface()));
+    }
+
+    TEST_CASE("the pixel modes are off at first and move with the renderer") {
+        surface_renderer painter(8, 8, SDL_PIXELFORMAT_INDEX8);
+        give_palette(painter.get_surface());
+        CHECK_FALSE(*painter.get_alpha_test());
+        CHECK(int{*painter.get_draw_alpha_mod()} == 255);
+        CHECK_FALSE(static_cast<bool>(painter.get_draw_function()));
+        CHECK_FALSE(painter.get_draw_index()->has_value());
+        CHECK(painter.get_draw_index_table() == nullptr);
+        REQUIRE(painter.set_alpha_test(true));
+        REQUIRE(painter.set_draw_alpha_mod(7));
+        REQUIRE(painter.set_draw_function([](int, int, const color& src, const color&) { return src; }));
+        REQUIRE(painter.set_draw_index(4));
+        REQUIRE(painter.set_draw_index_table(index_table::recolor({})));
+        const auto kept = [](const surface_renderer& r) {
+            CHECK(*r.get_alpha_test());
+            CHECK(int{*r.get_draw_alpha_mod()} == 7);
+            CHECK(static_cast<bool>(r.get_draw_function()));
+            CHECK(**r.get_draw_index() == 4);
+            CHECK(*r.get_draw_index_table() == index_table::recolor({}));
+        };
+        surface_renderer moved(std::move(painter));
+        kept(moved);
+        surface_renderer assigned(2, 2, SDL_PIXELFORMAT_ARGB8888);
+        assigned = std::move(moved);
+        kept(assigned);
+        // A table moved from is still the table: moving one copies it.
+        std::array<uint8_t, 256> to{};
+        to.fill(6);
+        index_table from = index_table::recolor(to);
+        const index_table taken = std::move(from);
+        CHECK(from == taken);
+        CHECK(from(1, 2) == 6);
+    }
+
+    TEST_CASE("an indexed blended surface's index the surface does not hold is looked up by its colour") {
+        constexpr int w = 32;
+        constexpr int h = 16;
+        surface_renderer painter(w, h, SDL_PIXELFORMAT_INDEX4MSB);
+        surface_renderer source(w, h, SDL_PIXELFORMAT_INDEX8);
+        give_palette(painter.get_surface());
+        give_palette(source.get_surface());
+        fill_indices(painter.get_surface(), 16, 7);
+        fill_indices(source.get_surface(), 256, 8);
+        const std::vector<unsigned> held = indices_of(painter.get_surface());
+        const std::vector<unsigned> own = indices_of(source.get_surface());
+        const std::vector<channels> tint = colors_of(source.get_surface());
+        REQUIRE(std::count_if(own.begin(), own.end(), [](unsigned i) { return i >= 16; }) > 0);
+        // Entries past the 4-bit indices may give anything: they are never looked up.
+        index_table table;
+        table.set(20, 3, 200);
+        table.set(200, 3, 250);
+        REQUIRE(painter.set_draw_index_table(table));
+        REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::blend));
+        const std::vector<unsigned> got = indices_of(painter.get_surface());
+        const SDL_Palette* palette = SDL_GetSurfacePalette(painter.get_surface());
+        int wrong = 0;
+        for (std::size_t k = 0; k < got.size(); ++k) {
+            const unsigned looked_up = own[k] < 16 ? own[k] : nearest_index(palette, tint[k]);
+            wrong += got[k] == table(static_cast<uint8_t>(looked_up), static_cast<uint8_t>(held[k])) ? 0 : 1;
+        }
+        CHECK(wrong == 0);
+    }
+
+    TEST_CASE("the index table makers take palettes of up to 256 colours, and outlive an SDL session") {
+        SDL_Palette* wide = SDL_CreatePalette(300);
+        REQUIRE(wide != nullptr);
+        const auto same_colour = [](const color& c) { return c; };
+        const auto first = [](const color& src, const color&) { return src; };
+        CHECK_FALSE(index_table::translucent(const_palette_ref(wide), 9));
+        CHECK_FALSE(index_table::shade(const_palette_ref(wide), same_colour));
+        CHECK_FALSE(index_table::from_function(const_palette_ref(wide), first));
+        SDL_DestroyPalette(wide);
+        SDL_Palette* palette = SDL_CreatePalette(256);
+        REQUIRE(palette != nullptr);
+        std::vector<SDL_Color> entries;
+        for (int i = 0; i < 256; ++i) {
+            entries.push_back(SDL_Color{static_cast<Uint8>(i), static_cast<Uint8>(i * 3), static_cast<Uint8>(255 - i),
+                                        255});
+        }
+        REQUIRE(SDL_SetPaletteColors(palette, entries.data(), 0, 256));
+        auto before = index_table::translucent(const_palette_ref(palette), 100);
+        REQUIRE(before);
+        // SDL frees what it knows of pixel formats when it quits; a table made after is the same.
+        SDL_Quit();
+        auto after = index_table::translucent(const_palette_ref(palette), 100);
+        REQUIRE(after);
+        CHECK(*before == *after);
+        SDL_DestroyPalette(palette);
+    }
+
+    TEST_CASE("a draw function cannot draw with its renderer, or change what the draw reads") {
+        constexpr int w = 32;
+        constexpr int h = 24;
+        const std::vector<point_i> corners{{2, 2}, {28, 4}, {16, 20}, {4, 14}};
+        const std::array<draw_call, 2> draws{
+            [&](surface_renderer& r) { return r.draw_polygon(corners); },
+            // Its pixels are written, and the function called, once all its edges are traced.
+            [&](surface_renderer& r) { return r.draw_polygon_aa(corners); },
+        };
+        for (std::size_t k = 0; k < draws.size(); ++k) {
+            CAPTURE(k);
+            // What the draw leaves, its draw function trying to call back into the renderer or not.
+            const auto drawn = [&](bool calling_back) {
+                surface_renderer painter(w, h, SDL_PIXELFORMAT_ARGB8888);
+                REQUIRE(painter.set_draw_color(color{0, 0, 0, 255}));
+                REQUIRE(painter.clear());
+                REQUIRE(painter.set_draw_color(color{255, 255, 255, 255}));
+                // Every call that draws, and every setter of state the draw reads as it goes.
+                const point_i a{0, 0};
+                const point_i b{6, 4};
+                const std::vector<point_i> few{{0, 0}, {5, 0}, {5, 5}, {0, 5}};
+                const color c{1, 2, 3, 255};
+                const std::vector<std::function<expected<void, std::string>()>> call_backs{
+                    [&] { return painter.set_draw_function({}); },
+                    [&] { return painter.set_draw_index_table(std::nullopt); },
+                    [&] { return painter.set_line_style(line_style::dotted(2.0f)); },
+                    [&] { return painter.clear(); },
+                    [&] { return painter.draw_point(a); },
+                    [&] { return painter.draw_line(a, b); },
+                    [&] { return painter.draw_line_solid(a, b); },
+                    [&] { return painter.draw_line_aa(a, b); },
+                    [&] { return painter.draw_line_dashed(a, b, 2.0f, 2.0f); },
+                    [&] { return painter.draw_line_dotted(a, b, 2.0f); },
+                    [&] { return painter.draw_line_thick(a, b, 3.0f); },
+                    [&] { return painter.draw_line_thick_solid(a, b, 3.0f); },
+                    [&] { return painter.draw_rect(rect_i{1, 1, 4, 4}); },
+                    [&] { return painter.fill_rect(rect_i{1, 1, 4, 4}); },
+                    [&] { return painter.draw_arrow(a, b); },
+                    [&] { return painter.draw_cross(b); },
+                    [&] { return painter.draw_circle(b, 3); },
+                    [&] { return painter.fill_circle(b, 3); },
+                    [&] { return painter.draw_ellipse(b, 4, 2); },
+                    [&] { return painter.fill_ellipse(b, 4, 2); },
+                    [&] { return painter.draw_ellipse_arc(b, 4, 2, 0.0f, 90.0f); },
+                    [&] { return painter.draw_bezier_quad(a, b, point_i{9, 0}); },
+                    [&] { return painter.draw_bezier_cubic(a, b, point_i{9, 0}, point_i{9, 9}); },
+                    [&] { return painter.draw_bspline(few); },
+                    [&] { return painter.draw_catmull_rom(few); },
+                    [&] { return painter.draw_curve([](float t) { return point_f{5.0f * t, 3.0f * t}; }); },
+                    [&] { return painter.draw_polygon(few); },
+                    [&] { return painter.fill_polygon(few); },
+                    [&] { return painter.draw_polygon_aa(few); },
+                    [&] { return painter.blend_surface(painter, std::optional<rect_i>{}, point_i{0, 0}); },
+                    [&] { return painter.fill_rect_gradient(rect_i{1, 1, 4, 4}, c, c, c, c); },
+                };
+                int refused = 0;
+                int calls = 0;
+                REQUIRE(painter.set_draw_function([&](int, int, const color& src, const color&) {
+                    ++calls;
+                    if (calling_back) {
+                        for (std::size_t i = 0; i < call_backs.size(); ++i) {
+                            if (!call_backs[i]()) {
+                                ++refused;
+                            } else {
+                                FAIL_CHECK("call back ", i, " was not refused");
+                            }
+                        }
+                    }
+                    return src;
+                }));
+                REQUIRE(draws[k](painter));
+                CHECK(calls > 0);
+                CHECK(refused == (calling_back ? static_cast<int>(call_backs.size()) * calls : 0));
+                std::vector<unsigned> out;
+                for (const channels& p : colors_of(painter.get_surface())) {
+                    out.push_back(p.r << 24 | p.g << 16 | p.b << 8 | p.a);
+                }
+                // The renderer draws again once the draw is done.
+                CHECK(static_cast<bool>(painter.get_draw_function()));
+                REQUIRE(painter.set_draw_function({}));
+                CHECK(painter.draw_point(point_i{1, 1}));
+                return out;
+            };
+            // The draw went on whole.
+            CHECK(drawn(true) == drawn(false));
+        }
+    }
+
+    TEST_CASE("a draw function can draw on another renderer, with a draw function of its own") {
+        constexpr int w = 24;
+        constexpr int h = 16;
+        surface_renderer painter(w, h, SDL_PIXELFORMAT_ARGB8888);
+        surface_renderer other(w, h, SDL_PIXELFORMAT_ARGB8888);
+        for (surface_renderer* r : {&painter, &other}) {
+            REQUIRE(r->set_draw_color(color{0, 0, 0, 255}));
+            REQUIRE(r->clear());
+        }
+        REQUIRE(painter.set_draw_color(color{255, 255, 255, 255}));
+        REQUIRE(other.set_draw_color(color{255, 0, 0, 255}));
+        int inner = 0;
+        REQUIRE(other.set_draw_function([&](int, int, const color& src, const color&) {
+            ++inner;
+            return src;
+        }));
+        int calls = 0;
+        int drew = 0;
+        REQUIRE(painter.set_draw_function([&](int x, int y, const color& src, const color&) {
+            ++calls;
+            drew += other.draw_point(point_i{x, y}) ? 1 : 0;
+            return src;
+        }));
+        const draw_call fill = [](surface_renderer& r) { return r.fill_rect(rect_i{2, 2, 10, 6}); };
+        REQUIRE(fill(painter));
+        CHECK(calls == 60);
+        CHECK(drew == calls);
+        CHECK(inner == calls);
+        // Each renderer holds the rectangle, in its own colour.
+        std::vector<unsigned> mine;
+        std::vector<unsigned> theirs;
+        for (const channels& p : colors_of(painter.get_surface())) {
+            mine.push_back(p.g);
+        }
+        for (const channels& p : colors_of(other.get_surface())) {
+            theirs.push_back(p.r);
+        }
+        CHECK(mine == reference(w, h, fill));
+        CHECK(theirs == reference(w, h, fill));
     }
 }
