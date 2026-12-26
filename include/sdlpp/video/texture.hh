@@ -15,6 +15,7 @@
 #include <sdlpp/core/sdl.hh>
 #include <sdlpp/core/error.hh>
 #include <sdlpp/detail/expected.hh>
+#include <sdlpp/detail/export.hh>
 #include <sdlpp/detail/pointer.hh>
 #include <sdlpp/utility/geometry.hh>
 #include <sdlpp/detail/geometry_conversion.hh>
@@ -491,34 +492,46 @@ namespace sdlpp {
 
 #if SDL_VERSION_ATLEAST(3, 4, 0)
             /**
-             * @brief Set the palette used by this texture.
-             * @param palette The palette structure to use.
-             * @return Expected<void> - empty on success, error message on failure
+             * @brief Share @p pal with this indexed texture, in place of the palette it has.
+             *
+             * The texture keeps @p pal alive, so it may be destroyed after; any number of
+             * textures may share it. Each draw shows the palette's colours at the moment of the
+             * draw: a change shows at the next draw of every texture sharing it. On a renderer
+             * that holds INDEX8 textures itself (renderer::get_texture_formats()) a change costs
+             * an upload of the palette; on others SDL converts the texture's pixels again.
+             *
+             * The texture's blend mode stays as it is, and its indices are not checked against
+             * @p pal: an index past its end shows no defined colour.
+             * @return Error if the texture or @p pal is invalid, the texture is not indexed, or
+             *         @p pal has more colours than its indices reach
              */
-            expected <void, std::string> set_palette(const const_palette_ref& palette) {
+            expected <void, std::string> set_palette(palette_ref pal) {
                 if (!ptr) {
                     return make_unexpectedf("Invalid texture");
                 }
-
-                SDL_Palette* pal_ptr = palette.is_valid() ? const_cast<SDL_Palette*>(palette.get()) : nullptr;
-                if (!SDL_SetTexturePalette(ptr.get(), pal_ptr)) {
+                if (!pal) {
+                    return make_unexpectedf("Invalid palette");
+                }
+                if (!SDL_SetTexturePalette(ptr.get(), pal.get())) {
                     return make_unexpectedf(get_error());
                 }
-
                 return {};
             }
 
             /**
-             * @brief Get the palette used by this texture.
-             * @return Expected containing const_palette_ref, or error/empty
+             * @brief The palette this texture shares, to change its colours
+             * @return The palette, or an invalid reference if the texture has none
              */
-            [[nodiscard]] expected <const_palette_ref, std::string> get_palette() const {
-                if (!ptr) {
-                    return make_unexpectedf("Invalid texture");
-                }
+            [[nodiscard]] palette_ref get_palette() {
+                return palette_ref(ptr ? SDL_GetTexturePalette(ptr.get()) : nullptr);
+            }
 
-                SDL_Palette* pal = SDL_GetTexturePalette(ptr.get());
-                return const_palette_ref(pal);
+            /**
+             * @brief The palette this texture shares
+             * @return The palette, or an invalid reference if the texture has none
+             */
+            [[nodiscard]] const_palette_ref get_palette() const {
+                return const_palette_ref(ptr ? SDL_GetTexturePalette(ptr.get()) : nullptr);
             }
 #endif
 
@@ -580,7 +593,8 @@ namespace sdlpp {
             /**
              * @brief Create a texture
              * @param renderer Renderer to create texture for
-             * @param format Pixel format
+             * @param format Pixel format, not an indexed one: an indexed texture is created with
+             *               its palette, as it cannot be drawn without one
              * @param access Access pattern
              * @param width Texture width
              * @param height Texture height
@@ -593,6 +607,9 @@ namespace sdlpp {
                 int width, int height) {
                 if (!renderer) {
                     return make_unexpectedf("Invalid renderer");
+                }
+                if (SDL_ISPIXELFORMAT_INDEXED(static_cast <SDL_PixelFormat>(format))) {
+                    return make_unexpectedf("An indexed texture cannot be drawn without a palette: create it with one");
                 }
 
                 SDL_Texture* t = SDL_CreateTexture(
@@ -609,8 +626,80 @@ namespace sdlpp {
                 return texture(t);
             }
 
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+            /**
+             * @brief Create an indexed texture that shares the palette @p pal, as set_palette()
+             *        shares it; its indices are undefined until written (update(), lock()).
+             *
+             * Its blend mode is blend if @p pal has an entry that is not fully opaque now, else
+             * none: a palette that becomes translucent later, a fade to transparent, needs
+             * set_blend_mode(blend_mode::blend).
+             * @param renderer Renderer to create the texture for
+             * @param format An indexed format: INDEX8, as SDL makes no textures of fewer bits
+             * @param access Access pattern; not a render target, as SDL draws on no indexed one
+             * @param width Texture width
+             * @param height Texture height
+             * @param pal The palette to share
+             * @return The texture, or an error if the format is not INDEX8, @p pal is invalid or
+             *         has more than 256 colours, or SDL refuses
+             */
+            SDLPP_EXPORT static expected <texture, std::string> create(
+                const renderer& renderer,
+                pixel_format_enum format,
+                texture_access access,
+                int width, int height,
+                palette_ref pal);
+
+            /**
+             * @brief Create an INDEX8 texture of @p surface's indices that shares the surface's
+             *        palette: a change to it shows on the texture.
+             *
+             * Indices of 1, 2 or 4 bits are widened to a byte each. Its blend mode is blend if the
+             * palette has an entry that is not fully opaque now, else none: a palette that
+             * becomes translucent later needs set_blend_mode(blend_mode::blend). A texture has no
+             * colour key: to see through an index, give its palette entry alpha 0. The surface's
+             * blend mode and colour and alpha modulation are not carried over.
+             * @param renderer Renderer to create the texture for
+             * @param surface An indexed surface with a palette and no colour key
+             * @param access Access pattern; not a render target, as SDL draws on no indexed one
+             * @return The texture, or an error if the surface is not indexed, has no pixels, no
+             *         palette or a colour key, a pixel holds an index its palette does not have, or
+             *         SDL refuses
+             */
+            SDLPP_EXPORT static expected <texture, std::string> create_indexed(
+                const renderer& renderer,
+                const surface& surface,
+                texture_access access = texture_access::static_access);
+
+            /**
+             * @brief Create an INDEX8 texture of @p surface's indices that shares @p pal in place
+             *        of the surface's palette: so textures made from pictures that each bring
+             *        their own colours share one palette, and one change reaches them all.
+             *
+             * As the other create_indexed(), except that the surface needs no palette.
+             * @param renderer Renderer to create the texture for
+             * @param surface An indexed surface with no colour key
+             * @param pal The palette to share, of at most 256 colours
+             * @param access Access pattern; not a render target, as SDL draws on no indexed one
+             * @return The texture, or an error if the surface is not indexed, has no pixels or a
+             *         colour key, @p pal is invalid or has more than 256 colours, a pixel holds an
+             *         index @p pal does not have, or SDL refuses
+             */
+            SDLPP_EXPORT static expected <texture, std::string> create_indexed(
+                const renderer& renderer,
+                const surface& surface,
+                palette_ref pal,
+                texture_access access = texture_access::static_access);
+#endif
+
             /**
              * @brief Create a texture from a surface
+             *
+             * An INDEX8 surface without a colour key, on a renderer that holds INDEX8 textures,
+             * gives an INDEX8 texture with a copy of the palette taken now, or with no palette
+             * when the surface has none: such a texture is not drawn until set_palette(). Any
+             * other indexed surface gives a texture of its colours, and needs a palette.
+             * create_indexed() shares the palette instead.
              * @param renderer Renderer to create texture for
              * @param surface Surface to create texture from
              * @return Expected containing new texture, or error message

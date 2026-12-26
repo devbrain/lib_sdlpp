@@ -34,6 +34,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exactly; `translucent()`, `shade()`, `recolor()` and `from_function()` build one from a
   palette of up to 256 colours.
 
+#### Palette textures (`texture`, `palette`, `renderer`)
+- Added `texture::create_indexed(renderer, surface, access)`: an INDEX8 texture of an indexed
+  surface's indices that shares the surface's palette, and `create_indexed(renderer, surface,
+  palette, access)`, sharing the palette given. Indices of 1, 2 and 4 bits are widened. Refused:
+  a surface that is not indexed, a colour key (textures have none: give the entry alpha 0), an
+  index past the palette's end, a palette of more than 256 colours.
+- Added `texture::create(renderer, format, access, width, height, palette)`: an empty INDEX8
+  texture sharing the palette.
+- A texture made with a palette is blended if the palette has an entry that is not fully opaque
+  at creation, else not.
+- Added palette operations, on `palette` and `palette_ref`, each one change of the palette:
+  `cycle(first, last, steps)` turns a range round; `copy_from(source, first)` writes another
+  palette's colours; `mix(from, to, amount)` makes each entry the mix of two palettes' entries,
+  and `mix(from, colour, amount)` of one palette's entries and a colour, rounded to nearest.
+- Added `renderer::get_texture_formats()`: the formats a renderer holds textures in itself.
+- Added `pixel_format_enum::INDEX2LSB` and `INDEX2MSB`.
+
 #### Typed coordinate spaces
 - Added `utility/coordinate_spaces.hh`: coordinates tagged with their space (`display`,
   `window`, `render`, `output`, `texel`, `normalized`, or a library's own) and kind (`pos`,
@@ -113,6 +130,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `namespace sdlpp::window_pos` (the `centered` / `undefined` window
   placement constants) is now `sdlpp::window_placement`; `sdlpp::window_pos` is the
   window-space position type.
+- **Breaking:** `texture::create(renderer, format, access, width, height)` refuses indexed
+  formats: an indexed texture cannot be drawn without a palette, so it is created with one.
+- **Breaking:** `texture::set_palette` takes a `palette_ref`, the palette the texture shares,
+  and refuses an invalid one; `get_palette()` returns a `palette_ref` (a `const_palette_ref` on
+  a const texture), invalid when there is none, as `surface::get_palette()` does.
+- **Breaking:** removed `make_palette()` and the second `palette_ptr` from `pixels.hh`;
+  `palette::create()` and `palette.hh`'s `palette_ptr` remain.
 - Updated all wrappers to use `std::filesystem::path` where appropriate
 - Improved error handling consistency across all modules
 - Enhanced platform detection with runtime device type checks
@@ -123,6 +147,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `surface_renderer`) no longer loop forever on a tiny length: the dashes and dots are counted,
   not summed. A dash plus its gap, or a dot spacing, under one pixel, or a length that is not
   finite, draws the line solid; a dot spacing of zero or less drew one dot before.
+- A `palette` passed where a `const_palette_ref` is taken no longer makes GCC's `-Wconversion`
+  warn: a const palette converts by a `const_palette_ref` constructor, one that may change
+  through its `palette_ref` alone.
+- `palette_ref::set_colors` and `palette::set_colors` refuse a first index past the palette's
+  end; a large one overflowed the bounds check and wrote out of bounds. An empty run changes
+  nothing, where it passed SDL a null pointer and made every texture sharing the palette upload
+  it again.
 - Fixed SDL3 API compatibility issues (function name changes, parameter updates)
 - Fixed process I/O stream lifetime management
 - Fixed locale API to work with SDL3's new count parameter

@@ -233,6 +233,45 @@ auto pixels = surface->pixels();
 auto format = surface->format();
 ```
 
+### Palette Textures (`video/texture.hh`, `video/palette.hh`)
+
+An INDEX8 texture shares a palette, which any number of textures may share. Each draw shows the
+palette's colours at that moment: changing it recolours every texture that shares it. On a
+renderer that holds INDEX8 textures itself (`get_texture_formats()`) that costs an upload of the
+palette; on others SDL converts the pixels again. A texture is blended if its palette has a
+translucent entry when it is made; before fading an opaque palette's alpha, set its blend mode
+to `blend_mode::blend`.
+
+```cpp
+// A picture's indices on the GPU, sharing the surface's own palette (1, 2 and 4-bit indices
+// are widened). A colour key is refused: give the see-through entry alpha 0 instead.
+auto tex = sdlpp::texture::create_indexed(renderer, picture);
+
+// Pictures that each bring their own colours, all sharing one palette
+auto live = sdlpp::palette::create(256);
+auto hero = sdlpp::texture::create_indexed(renderer, hero_picture, *live);
+auto wall = sdlpp::texture::create_indexed(renderer, wall_picture, *live);
+
+// An empty indexed texture, e.g. a canvas uploaded each frame
+auto canvas = sdlpp::texture::create(renderer, sdlpp::pixel_format_enum::INDEX8,
+                                     sdlpp::texture_access::streaming, 320, 200, *live);
+
+// Colour cycling: entries 32 to 47 turn round by one, so water flows
+live->cycle(32, 47, 1);
+
+// A fade in, once a frame with amount growing: black first, art's colours at 255
+live->mix(*art, sdlpp::color{0, 0, 0, 255}, static_cast<uint8_t>(255 - amount));
+
+// From day to night, or any two palettes of one size
+live->mix(*day, *night, amount);
+
+// A bank of 16 team colours at entries 64 to 79
+live->copy_from(*red_team, 64);
+
+// Whether the renderer holds INDEX8 textures itself, or converts them on the CPU
+auto formats = renderer.get_texture_formats();
+```
+
 ### OpenGL Support (`video/gl.hh`)
 
 ```cpp

@@ -9,7 +9,7 @@
  * @brief C++ wrapper for SDL3 pixel format and color manipulation functions
  * 
  * This header provides modern C++ wrappers around SDL3's pixel format system,
- * including color representation, pixel format conversion, and palette management.
+ * including color representation and pixel format conversion; palettes are in palette.hh.
  */
 
 #include <sdlpp/core/sdl.hh>
@@ -48,6 +48,8 @@ namespace sdlpp {
         unknown = SDL_PIXELFORMAT_UNKNOWN, ///< Unknown pixel format
         INDEX1LSB = SDL_PIXELFORMAT_INDEX1LSB, ///< 1-bit indexed, LSB first
         INDEX1MSB = SDL_PIXELFORMAT_INDEX1MSB, ///< 1-bit indexed, MSB first
+        INDEX2LSB = SDL_PIXELFORMAT_INDEX2LSB, ///< 2-bit indexed, LSB first
+        INDEX2MSB = SDL_PIXELFORMAT_INDEX2MSB, ///< 2-bit indexed, MSB first
         INDEX4LSB = SDL_PIXELFORMAT_INDEX4LSB, ///< 4-bit indexed, LSB first
         INDEX4MSB = SDL_PIXELFORMAT_INDEX4MSB, ///< 4-bit indexed, MSB first
         INDEX8 = SDL_PIXELFORMAT_INDEX8, ///< 8-bit indexed format
@@ -102,9 +104,9 @@ namespace sdlpp {
      * A padded format reports fewer bits than its pixel takes: RGB888 (XRGB8888) reports 24 and
      * takes 4 bytes, RGB555 reports 15 and takes 2; bytes_per_pixel() gives the storage. The
      * formats below 8 bits per pixel, which bytes_per_pixel() reports as 0, report their size:
-     * 1 for INDEX1LSB / INDEX1MSB, 4 for INDEX4LSB / INDEX4MSB, so a row of @c w of their pixels
-     * takes (w * bits_per_pixel + 7) / 8 bytes. FourCC (YUV) formats, which are not rows of
-     * whole pixels, and @c unknown report 0.
+     * 1 for INDEX1LSB / INDEX1MSB, 2 for INDEX2LSB / INDEX2MSB, 4 for INDEX4LSB / INDEX4MSB, so a
+     * row of @c w of their pixels takes (w * bits_per_pixel + 7) / 8 bytes. FourCC (YUV) formats,
+     * which are not rows of whole pixels, and @c unknown report 0.
      */
     [[nodiscard]] constexpr int bits_per_pixel(pixel_format_enum fmt) noexcept {
         return SDL_BITSPERPIXEL(static_cast <SDL_PixelFormat>(fmt));
@@ -186,28 +188,6 @@ namespace sdlpp {
             return {r, g, b, a};
         }
     };
-
-    /**
-     * @brief Smart pointer type for SDL_Palette with automatic cleanup
-     */
-    using palette_ptr = pointer <SDL_Palette, SDL_DestroyPalette>;
-
-    /**
-     * @brief Create a new palette with the specified number of colors
-     * 
-     * Creates a palette structure that can hold color entries. The palette
-     * entries are initialized to white.
-     * 
-     * @param ncolors Number of color entries in the palette
-     * @return Expected containing the palette pointer on success, or error message on failure
-     */
-    inline expected <palette_ptr, std::string> make_palette(int ncolors) {
-        SDL_Palette* raw = SDL_CreatePalette(ncolors);
-        if (!raw) {
-            return make_unexpectedf(get_error());
-        }
-        return palette_ptr(raw);
-    }
 
     /**
      * @brief Convert pixels from one format to another

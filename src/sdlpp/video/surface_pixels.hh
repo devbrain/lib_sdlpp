@@ -179,6 +179,15 @@ namespace sdlpp::detail {
         index_bits      ///< 1, 2 or 4 bits of palette index per pixel.
     };
 
+    /// The palette index at column @p x of a row packed @p bits (1, 2 or 4) to a pixel, each
+    /// byte's leftmost pixel in its high bits when @p msb_first.
+    [[nodiscard]] inline unsigned packed_index(const std::uint8_t* row, std::int64_t x, std::uint8_t bits,
+                                               bool msb_first) noexcept {
+        const std::int64_t bit = x * bits;
+        const auto shift = static_cast <unsigned>(msb_first ? 8 - bits - (bit % 8) : bit % 8);
+        return (static_cast <unsigned>(row[bit / 8]) >> shift) & ((1u << bits) - 1u);
+    }
+
     /// One channel of a packed format.
     struct packed_channel {
         std::uint32_t mask = 0;

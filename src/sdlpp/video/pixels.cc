@@ -19,6 +19,10 @@ namespace sdlpp {
                 return os << "INDEX1LSB";
             case pixel_format_enum::INDEX1MSB:
                 return os << "INDEX1MSB";
+            case pixel_format_enum::INDEX2LSB:
+                return os << "INDEX2LSB";
+            case pixel_format_enum::INDEX2MSB:
+                return os << "INDEX2MSB";
             case pixel_format_enum::INDEX4LSB:
                 return os << "INDEX4LSB";
             case pixel_format_enum::INDEX4MSB:
@@ -105,6 +109,10 @@ namespace sdlpp {
             value = pixel_format_enum::INDEX1LSB;
         } else if (str == "index1msb") {
             value = pixel_format_enum::INDEX1MSB;
+        } else if (str == "index2lsb") {
+            value = pixel_format_enum::INDEX2LSB;
+        } else if (str == "index2msb") {
+            value = pixel_format_enum::INDEX2MSB;
         } else if (str == "index4lsb") {
             value = pixel_format_enum::INDEX4LSB;
         } else if (str == "index4msb") {

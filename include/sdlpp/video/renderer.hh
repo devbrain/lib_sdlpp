@@ -20,6 +20,7 @@
 #include <sdlpp/utility/geometry.hh>
 #include <sdlpp/video/color.hh>
 #include <sdlpp/video/blend_mode.hh>
+#include <sdlpp/video/pixels.hh>
 #include <sdlpp/video/window.hh>
 #include <sdlpp/detail/geometry_conversion.hh>
 #include <string>
@@ -1131,6 +1132,28 @@ namespace sdlpp {
                     return 0;
                 }
                 return static_cast <int>(size);
+            }
+
+            /**
+             * @brief The pixel formats this renderer holds textures in itself
+             *        (SDL_PROP_RENDERER_TEXTURE_FORMATS_POINTER), the one it prefers first.
+             *
+             * A texture of another format is converted on the CPU: an indexed texture on a
+             * renderer without INDEX8 here is converted again whenever its palette changes.
+             * @return Expected containing the formats, or error message
+             */
+            [[nodiscard]] expected <std::vector <pixel_format_enum>, std::string> get_texture_formats() const {
+                auto props = get_properties();
+                if (!props) {
+                    return make_unexpectedf(props.error());
+                }
+                const auto* entry = static_cast <const SDL_PixelFormat*>(
+                    SDL_GetPointerProperty(*props, SDL_PROP_RENDERER_TEXTURE_FORMATS_POINTER, nullptr));
+                std::vector <pixel_format_enum> formats;
+                for (; entry != nullptr && *entry != SDL_PIXELFORMAT_UNKNOWN; ++entry) {
+                    formats.push_back(static_cast <pixel_format_enum>(*entry));
+                }
+                return formats;
             }
 
             /**

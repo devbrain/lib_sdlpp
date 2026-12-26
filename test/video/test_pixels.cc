@@ -2,6 +2,8 @@
 // Created by igor on 7/13/25.
 //
 #include <doctest/doctest.h>
+#include <sstream>
+#include <utility>
 #include <cstring>
 #include <vector>
 
@@ -75,14 +77,6 @@ TEST_SUITE("pixels") {
         CHECK(fmt.details != nullptr);
     }
 
-    TEST_CASE("palette creation works") {
-        auto pal_result = make_palette(4);
-        REQUIRE(pal_result.has_value());
-
-        auto& pal = pal_result.value();
-        CHECK(pal != nullptr);
-    }
-
     TEST_CASE("convert_pixels success returns expected") {
         // Test successful conversion
         int w = 10, h = 10;
@@ -105,9 +99,30 @@ TEST_SUITE("pixels") {
         static_assert(bytes_per_pixel(pixel_format_enum::ARGB8888) == 4);
     }
 
+    TEST_CASE("the indexed formats are written and read by name") {
+        for (const auto& [format, name] : {std::pair{pixel_format_enum::INDEX1LSB, "INDEX1LSB"},
+                                           std::pair{pixel_format_enum::INDEX1MSB, "INDEX1MSB"},
+                                           std::pair{pixel_format_enum::INDEX2LSB, "INDEX2LSB"},
+                                           std::pair{pixel_format_enum::INDEX2MSB, "INDEX2MSB"},
+                                           std::pair{pixel_format_enum::INDEX4LSB, "INDEX4LSB"},
+                                           std::pair{pixel_format_enum::INDEX4MSB, "INDEX4MSB"},
+                                           std::pair{pixel_format_enum::INDEX8, "INDEX8"}}) {
+            CAPTURE(name);
+            std::ostringstream out;
+            out << format;
+            CHECK(out.str() == name);
+            std::istringstream in(out.str());
+            pixel_format_enum read = pixel_format_enum::unknown;
+            in >> read;
+            CHECK(read == format);
+        }
+    }
+
     TEST_CASE("bits_per_pixel follows SDL_BITSPERPIXEL, the small indexed formats included") {
         CHECK(bits_per_pixel(pixel_format_enum::INDEX1LSB) == 1);
         CHECK(bits_per_pixel(pixel_format_enum::INDEX1MSB) == 1);
+        CHECK(bits_per_pixel(pixel_format_enum::INDEX2LSB) == 2);
+        CHECK(bits_per_pixel(pixel_format_enum::INDEX2MSB) == 2);
         CHECK(bits_per_pixel(pixel_format_enum::INDEX4LSB) == 4);
         CHECK(bits_per_pixel(pixel_format_enum::INDEX4MSB) == 4);
         CHECK(bits_per_pixel(pixel_format_enum::INDEX8) == 8);

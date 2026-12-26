@@ -105,6 +105,7 @@ target_sources(sdlpp PRIVATE
         video/gl.cc
         video/gpu.cc
         video/index_table.cc
+        video/palette.cc
         video/pixels.cc
         video/renderer.cc
         video/renderer_dda.cc
@@ -113,6 +114,7 @@ target_sources(sdlpp PRIVATE
         video/surface_pixels.cc
         video/surface_raster.cc
         video/surface_renderer.cc
+        video/texture.cc
 )
 
 # =============================================================================

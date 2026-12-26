@@ -188,10 +188,7 @@ namespace sdlpp::detail {
         } else if constexpr (L == pixel_layout::index8) {
             return row[x];
         } else {
-            const std::int64_t bit = x * m_index_bits;
-            const auto shift = static_cast <unsigned>(m_msb_first ? 8 - m_index_bits - (bit % 8) : bit % 8);
-            const unsigned mask = (1u << m_index_bits) - 1u;
-            return (static_cast <unsigned>(row[bit / 8]) >> shift) & mask;
+            return packed_index(row, x, m_index_bits, m_msb_first);
         }
     }
 

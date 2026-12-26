@@ -15,18 +15,25 @@
 
 #include <sdlpp/core/sdl.hh>
 #include <sdlpp/detail/expected.hh>
+#include <sdlpp/detail/export.hh>
 #include <sdlpp/detail/pointer.hh>
 #include <sdlpp/video/color.hh>
 #include <sdlpp/core/error.hh>
+#include <concepts>
+#include <cstdint>
 #include <string>
+#include <type_traits>
 #include <span>
 #include <memory>
+#include <vector>
 
 namespace sdlpp {
     /**
      * @brief Smart pointer type for owned SDL_Palette
      */
     using palette_ptr = pointer <SDL_Palette, SDL_DestroyPalette>;
+
+    class palette;
 
     /**
      * @brief Non-owning const reference to a palette
@@ -52,6 +59,17 @@ namespace sdlpp {
             explicit const_palette_ref(const SDL_Palette* p)
                 : ptr(p) {
             }
+
+            /**
+             * @brief A read-only view of a const palette.
+             *
+             * Only a const palette converts here; one that may change converts through its
+             * palette_ref, so that a call overloaded for both views picks the mutable one for
+             * it, and no conversion competes with that one.
+             */
+            template <typename P>
+                requires (std::is_const_v <P> && std::derived_from <std::remove_const_t <P>, palette>)
+            const_palette_ref(P& p); // NOLINT(google-explicit-constructor)
 
             /**
              * @brief Check if reference is valid
@@ -170,8 +188,12 @@ namespace sdlpp {
                 if (!ptr) {
                     return make_unexpectedf("Invalid palette");
                 }
-                if (first_index < 0 || first_index + static_cast <int>(colors.size()) > ptr->ncolors) {
+                if (first_index < 0 || first_index > ptr->ncolors
+                    || colors.size() > static_cast <size_t>(ptr->ncolors - first_index)) {
                     return make_unexpectedf("Index out of bounds");
+                }
+                if (colors.empty()) {
+                    return {};
                 }
 
                 // Convert to SDL_Color array
@@ -188,6 +210,46 @@ namespace sdlpp {
 
                 return {};
             }
+
+            /**
+             * @brief Turn entries @p first to @p last round by @p steps, for colour cycling.
+             *
+             * With @p steps 1 the colour at @p first moves to @p first + 1, and so on, and the
+             * colour at @p last wraps round to @p first; a negative @p steps turns the other way.
+             * Pixels keep their indices, so what they show moves along the range: water flows,
+             * lava glows.
+             * @return Error if the palette is invalid, or @p first to @p last is not a range of it
+             */
+            SDLPP_EXPORT expected <void, std::string> cycle(int first, int last, int steps = 1);
+
+            /**
+             * @brief Copy every colour of @p source into this palette, from entry @p first on.
+             *
+             * @p source may be this palette itself.
+             * @return Error if either palette is invalid, or @p source does not fit from @p first
+             */
+            SDLPP_EXPORT expected <void, std::string> copy_from(const_palette_ref source, int first = 0);
+
+            /**
+             * @brief Make each entry the mix of the same entries of @p from and @p to: @p from at
+             *        @p amount 0, @p to at 255, and in proportion between.
+             *
+             * Each channel, alpha included, becomes from + (to - from) * amount / 255, rounded to
+             * nearest. This palette's own colours play no part unless it is @p from or @p to, so
+             * a fade calls it once a frame with a growing amount, from two palettes that stay as
+             * they are: from black to a picture's colours, from day to night.
+             * @return Error if a palette is invalid, or the three are not the same size
+             */
+            SDLPP_EXPORT expected <void, std::string> mix(const_palette_ref from, const_palette_ref to,
+                                                          std::uint8_t amount);
+
+            /**
+             * @brief Make each entry the mix of the same entry of @p from and the colour @p to, as
+             *        the other mix() does: a fade to or from one colour, with no palette of it.
+             * @return Error if a palette is invalid, or @p from is not this palette's size
+             */
+            SDLPP_EXPORT expected <void, std::string> mix(const_palette_ref from, const color& to,
+                                                          std::uint8_t amount);
     };
 
     /**
@@ -260,11 +322,6 @@ namespace sdlpp {
             [[nodiscard]] operator palette_ref() { return ref(); }
 
             /**
-             * @brief Implicit conversion to const_palette_ref for convenience
-             */
-            [[nodiscard]] operator const_palette_ref() const { return cref(); }
-
-            /**
              * @brief Get number of colors in the palette
              */
             [[nodiscard]] size_t size() const {
@@ -290,19 +347,7 @@ namespace sdlpp {
              * @return Expected<void> - empty on success, error message on failure
              */
             expected <void, std::string> set_color(size_t index, const color& c) {
-                if (!ptr) {
-                    return make_unexpectedf("Invalid palette");
-                }
-                if (index >= static_cast<size_t>(ptr->ncolors)) {
-                    return make_unexpectedf("Index out of bounds");
-                }
-
-                SDL_Color colors[1] = {c.to_sdl()};
-                if (!SDL_SetPaletteColors(ptr.get(), colors, static_cast<int>(index), 1)) {
-                    return make_unexpectedf(get_error());
-                }
-
-                return {};
+                return ref().set_color(index, c);
             }
 
             /**
@@ -313,26 +358,27 @@ namespace sdlpp {
              */
             expected <void, std::string> set_colors(std::span <const color> colors,
                                                     int first_index = 0) {
-                if (!ptr) {
-                    return make_unexpectedf("Invalid palette");
-                }
-                if (first_index < 0 || first_index + static_cast <int>(colors.size()) > ptr->ncolors) {
-                    return make_unexpectedf("Index out of bounds");
-                }
+                return ref().set_colors(colors, first_index);
+            }
 
-                // Convert to SDL_Color array
-                std::vector <SDL_Color> sdl_colors;
-                sdl_colors.reserve(colors.size());
-                for (const auto& c : colors) {
-                    sdl_colors.push_back(c.to_sdl());
-                }
+            /// @copydoc palette_ref::cycle
+            expected <void, std::string> cycle(int first, int last, int steps = 1) {
+                return ref().cycle(first, last, steps);
+            }
 
-                if (!SDL_SetPaletteColors(ptr.get(), sdl_colors.data(),
-                                          first_index, static_cast <int>(colors.size()))) {
-                    return make_unexpectedf(get_error());
-                }
+            /// @copydoc palette_ref::copy_from
+            expected <void, std::string> copy_from(const_palette_ref source, int first = 0) {
+                return ref().copy_from(source, first);
+            }
 
-                return {};
+            /// @copydoc palette_ref::mix(const_palette_ref, const_palette_ref, std::uint8_t)
+            expected <void, std::string> mix(const_palette_ref from, const_palette_ref to, std::uint8_t amount) {
+                return ref().mix(from, to, amount);
+            }
+
+            /// @copydoc palette_ref::mix(const_palette_ref, const color&, std::uint8_t)
+            expected <void, std::string> mix(const_palette_ref from, const color& to, std::uint8_t amount) {
+                return ref().mix(from, to, amount);
             }
 
             /**
@@ -441,4 +487,10 @@ namespace sdlpp {
                 return std::move(pal);
             }
     };
+
+    template <typename P>
+        requires (std::is_const_v <P> && std::derived_from <std::remove_const_t <P>, palette>)
+    const_palette_ref::const_palette_ref(P& p)
+        : ptr(p.get()) {
+    }
 } // namespace sdlpp

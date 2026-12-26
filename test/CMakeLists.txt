@@ -46,6 +46,7 @@ add_executable(sdlpp_unittest
     video/test_gl.cc
     video/test_gpu.cc
     video/test_palette.cc
+    video/test_texture_palette.cc
     video/test_pixels.cc
     video/test_camera.cc
     video/test_coordinate_conversions.cc
