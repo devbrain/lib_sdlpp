@@ -132,6 +132,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window-space position type.
 - **Breaking:** `texture::create(renderer, format, access, width, height)` refuses indexed
   formats: an indexed texture cannot be drawn without a palette, so it is created with one.
+  `texture::create(renderer, surface)` refuses an indexed surface without a palette, of which
+  SDL made an INDEX8 texture without one.
 - **Breaking:** `texture::set_palette` takes a `palette_ref`, the palette the texture shares,
   and refuses an invalid one; `get_palette()` returns a `palette_ref` (a `const_palette_ref` on
   a const texture), invalid when there is none, as `surface::get_palette()` does.

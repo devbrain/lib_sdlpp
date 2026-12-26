@@ -803,17 +803,41 @@ TEST_SUITE("texture palette") {
             CHECK_FALSE(none.get_palette());
             CHECK_FALSE(std::as_const(none).get_palette());
 
-            // SDL makes an INDEX8 surface without a palette a texture without one, drawn once
-            // it is given one.
-            surface bare = indexed(pixel_format_enum::INDEX8, 4, 2, indices);
-            REQUIRE_FALSE(bare.has_palette());
-            auto copied = texture::create(r, bare);
-            REQUIRE(copied.has_value());
-            CHECK_FALSE(copied->get_palette());
-            REQUIRE(copied->set_palette(second).has_value());
-            clear(r, color{0, 0, 0, 255});
-            draw(r, *copied, 0, 0);
-            check_drawn(shot(r), 0, 0, 4, 2, indices, second);
+        }
+    }
+
+    TEST_CASE("a texture of an indexed surface needs the surface's palette") {
+        for (auto& st : stages()) {
+            CAPTURE(st->name);
+            renderer& r = st->r;
+            const std::vector <int> indices = pattern(4, 2, 4);
+            for (const pixel_format_enum format : {pixel_format_enum::INDEX8, pixel_format_enum::INDEX4MSB,
+                                                   pixel_format_enum::INDEX1LSB}) {
+                const std::string format_name = SDL_GetPixelFormatName(static_cast <SDL_PixelFormat>(format));
+                CAPTURE(format_name);
+                const int reach = 1 << SDL_BITSPERPIXEL(static_cast <SDL_PixelFormat>(format));
+                std::vector <int> within;
+                for (const int i : indices) {
+                    within.push_back(i % reach);
+                }
+                surface bare = indexed(format, 4, 2, within);
+                REQUIRE_FALSE(bare.has_palette());
+                const auto refused = texture::create(r, bare);
+                REQUIRE_FALSE(refused.has_value());
+                CHECK(refused.error().find("without a palette") != std::string::npos);
+
+                palette pal = palette_of(tones(reach));
+                REQUIRE(bare.set_palette(pal).has_value());
+                auto copied = texture::create(r, bare);
+                REQUIRE(copied.has_value());
+                clear(r, color{0, 0, 0, 255});
+                draw(r, *copied, 0, 0);
+                check_drawn(shot(r), 0, 0, 4, 2, within, pal);
+            }
+            // A surface of colours needs none.
+            auto colours = surface::create_rgb(4, 2, pixel_format_enum::RGBA8888);
+            REQUIRE(colours.has_value());
+            CHECK(texture::create(r, *colours).has_value());
         }
     }
 

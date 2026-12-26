@@ -695,14 +695,14 @@ namespace sdlpp {
             /**
              * @brief Create a texture from a surface
              *
-             * An INDEX8 surface without a colour key, on a renderer that holds INDEX8 textures,
-             * gives an INDEX8 texture with a copy of the palette taken now, or with no palette
-             * when the surface has none: such a texture is not drawn until set_palette(). Any
-             * other indexed surface gives a texture of its colours, and needs a palette.
+             * An indexed surface needs a palette. An INDEX8 one without a colour key, on a
+             * renderer that holds INDEX8 textures, gives an INDEX8 texture with a copy of the
+             * palette taken now; any other indexed surface gives a texture of its colours.
              * create_indexed() shares the palette instead.
              * @param renderer Renderer to create texture for
              * @param surface Surface to create texture from
-             * @return Expected containing new texture, or error message
+             * @return Expected containing new texture, or an error if the surface is indexed and
+             *         has no palette, or SDL refuses
              */
             static expected <texture, std::string> create(
                 const renderer& renderer,
@@ -713,6 +713,10 @@ namespace sdlpp {
 
                 if (!surface) {
                     return make_unexpectedf("Invalid surface");
+                }
+                if (SDL_ISPIXELFORMAT_INDEXED(surface.get()->format) && !surface.has_palette()) {
+                    return make_unexpectedf("An indexed surface without a palette makes a texture that cannot be "
+                                            "drawn: give the surface its palette");
                 }
 
                 SDL_Texture* t = SDL_CreateTextureFromSurface(renderer.get(), surface.get());
