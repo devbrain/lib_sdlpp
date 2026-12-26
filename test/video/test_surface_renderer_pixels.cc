@@ -1290,6 +1290,136 @@ TEST_SUITE("surface_renderer pixel modes") {
         }
     }
 
+    TEST_CASE("blend_surface_indices draws an indexed source by its indices, whatever its palette") {
+        constexpr int w = 32;
+        constexpr int h = 24;
+        surface_renderer painter(w, h, SDL_PIXELFORMAT_INDEX8);
+        give_twin_palette(painter.get_surface());
+        fill_indices(painter.get_surface(), 16, 1);
+        // A grey ramp, nothing like the painter's palette; entry 7 translucent.
+        surface_renderer source(w, h, SDL_PIXELFORMAT_INDEX8);
+        {
+            SDL_Palette* p = SDL_CreateSurfacePalette(source.get_surface());
+            REQUIRE(p != nullptr);
+            std::vector<SDL_Color> entries;
+            for (int i = 0; i < 256; ++i) {
+                entries.push_back(SDL_Color{static_cast<Uint8>(i), static_cast<Uint8>(i), static_cast<Uint8>(i), 255});
+            }
+            entries[7].a = 100;
+            REQUIRE(SDL_SetPaletteColors(p, entries.data(), 0, 256));
+        }
+        fill_indices(source.get_surface(), 16, 2);
+        const std::vector<uint8_t> start = bytes(painter.get_surface());
+        const std::vector<unsigned> held = indices_of(painter.get_surface());
+        const std::vector<unsigned> own = indices_of(source.get_surface());
+        REQUIRE(std::count(own.begin(), own.end(), 7u) > 0);
+        REQUIRE(std::count(own.begin(), own.end(), 3u) > 0);
+        // By colour, as blend_surface draws it, the source would not keep its indices.
+        REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::none));
+        REQUIRE(indices_of(painter.get_surface()) != own);
+        // The indices go in as they are, whatever the draw blend mode and alpha mod.
+        for (const blend_mode mode : modes) {
+            CAPTURE(static_cast<int>(mode));
+            restore(painter.get_surface(), start);
+            REQUIRE(painter.set_draw_blend_mode(mode));
+            REQUIRE(painter.set_draw_alpha_mod(128));
+            REQUIRE(painter.blend_surface_indices(source, std::optional<rect_i>{}, point_i{0, 0}));
+            CHECK(indices_of(painter.get_surface()) == own);
+        }
+        REQUIRE(painter.set_draw_blend_mode(blend_mode::none));
+        REQUIRE(painter.set_draw_alpha_mod(255));
+        // The alpha test goes by the source palette's alpha: entry 7 is left out.
+        restore(painter.get_surface(), start);
+        REQUIRE(painter.set_alpha_test(true));
+        REQUIRE(painter.blend_surface_indices(source, std::optional<rect_i>{}, point_i{0, 0}));
+        REQUIRE(painter.set_alpha_test(false));
+        std::vector<unsigned> got = indices_of(painter.get_surface());
+        for (std::size_t k = 0; k < own.size(); ++k) {
+            CHECK(got[k] == (own[k] == 7u ? held[k] : own[k]));
+        }
+        // The colour key is left out.
+        restore(painter.get_surface(), start);
+        REQUIRE(SDL_SetSurfaceColorKey(source.get_surface(), true, 3));
+        REQUIRE(painter.blend_surface_indices(source, std::optional<rect_i>{}, point_i{0, 0}));
+        REQUIRE(SDL_SetSurfaceColorKey(source.get_surface(), false, 0));
+        got = indices_of(painter.get_surface());
+        for (std::size_t k = 0; k < own.size(); ++k) {
+            CHECK(got[k] == (own[k] == 3u ? held[k] : own[k]));
+        }
+        // A table set looks the indices up.
+        restore(painter.get_surface(), start);
+        index_table reversed;
+        for (unsigned i = 0; i < 256; ++i) {
+            for (unsigned under = 0; under < 256; ++under) {
+                reversed.set(static_cast<uint8_t>(i), static_cast<uint8_t>(under), static_cast<uint8_t>(255 - i));
+            }
+        }
+        REQUIRE(painter.set_draw_index_table(reversed));
+        REQUIRE(painter.blend_surface_indices(source, std::optional<rect_i>{}, point_i{0, 0}));
+        REQUIRE(painter.set_draw_index_table(std::nullopt));
+        got = indices_of(painter.get_surface());
+        for (std::size_t k = 0; k < own.size(); ++k) {
+            CHECK(got[k] == 255u - own[k]);
+        }
+        // The draw function is given the pixel's colour in the source's palette, its alpha
+        // modded, and what it gives is drawn: here entry 9 of the painter's palette.
+        restore(painter.get_surface(), start);
+        const SDL_Palette* painted = SDL_GetSurfacePalette(painter.get_surface());
+        const color nine{painted->colors[9].r, painted->colors[9].g, painted->colors[9].b, 255};
+        bool given_right = true;
+        REQUIRE(painter.set_draw_alpha_mod(128));
+        REQUIRE(painter.set_draw_function([&](int x, int y, const color& from, const color&) {
+            const auto i = static_cast<Uint8>(own[static_cast<std::size_t>(y * w + x)]);
+            const auto a = static_cast<Uint8>((i == 7 ? 100 : 255) * 128 / 255);
+            given_right = given_right && from.r == i && from.g == i && from.b == i && from.a == a;
+            return nine;
+        }));
+        REQUIRE(painter.blend_surface_indices(source, std::optional<rect_i>{}, point_i{0, 0}));
+        REQUIRE(painter.set_draw_function({}));
+        REQUIRE(painter.set_draw_alpha_mod(255));
+        CHECK(given_right);
+        got = indices_of(painter.get_surface());
+        CHECK(std::count(got.begin(), got.end(), 9u) == static_cast<std::ptrdiff_t>(got.size()));
+    }
+
+    TEST_CASE("blend_surface_indices: an index the surface cannot hold goes by colour; direct ones are refused") {
+        constexpr int w = 8;
+        constexpr int h = 2;
+        surface_renderer painter(w, h, SDL_PIXELFORMAT_INDEX4MSB);
+        give_twin_palette(painter.get_surface());
+        surface_renderer source(w, h, SDL_PIXELFORMAT_INDEX8);
+        {
+            SDL_Palette* p = SDL_CreateSurfacePalette(source.get_surface());
+            REQUIRE(p != nullptr);
+            // Entry 20 is the painter's entry 3; the rest are grey.
+            std::vector<SDL_Color> entries;
+            for (int i = 0; i < 256; ++i) {
+                entries.push_back(SDL_Color{static_cast<Uint8>(i), static_cast<Uint8>(i), static_cast<Uint8>(i), 255});
+            }
+            entries[20] = SDL_GetSurfacePalette(painter.get_surface())->colors[3];
+            REQUIRE(SDL_SetPaletteColors(p, entries.data(), 0, 256));
+        }
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                put_index(source.get_surface(), x, y, x == 0 ? 20u : static_cast<unsigned>(x + 8));
+            }
+        }
+        REQUIRE(painter.blend_surface_indices(source, std::optional<rect_i>{}, point_i{0, 0}));
+        const std::vector<unsigned> got = indices_of(painter.get_surface());
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                CAPTURE(x);
+                CHECK(got[static_cast<std::size_t>(y * w + x)] == (x == 0 ? 3u : static_cast<unsigned>(x + 8)));
+            }
+        }
+        // Both surfaces must be indexed, whatever the area drawn.
+        surface_renderer direct(w, h, SDL_PIXELFORMAT_ARGB8888);
+        CHECK_FALSE(painter.blend_surface_indices(direct, std::optional<rect_i>{}, point_i{0, 0}));
+        CHECK_FALSE(direct.blend_surface_indices(source, std::optional<rect_i>{}, point_i{0, 0}));
+        CHECK_FALSE(direct.blend_surface_indices(source, std::optional<rect_i>{rect_i{0, 0, 0, 0}}, point_i{0, 0}));
+        CHECK_FALSE(painter.blend_surface_indices(direct, std::optional<rect_i>{}, point_i{w, h}));
+    }
+
     TEST_CASE("blend_surface leaves out the source's colour key; a direct key matches the colour bits alone") {
         constexpr int w = 8;
         constexpr int h = 4;

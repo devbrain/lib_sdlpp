@@ -895,11 +895,17 @@ surface_renderer src_renderer(source_surface);
 surface_renderer dst_renderer(dest_surface);
 dst_renderer.blend_surface(src_renderer, src_rect, {100, 100}, 
                           sdlpp::blend_mode::blend);
+
+// Indexed art by its indices, whatever its palette (both surfaces indexed)
+dst_renderer.blend_surface_indices(src_renderer, src_rect, {100, 100});
 ```
 
 `blend_surface` draws each source pixel as a point of its colour, through the pixel modes
 below, and as SDL's blit does it leaves out the source's colour key and keeps the indices of an
-indexed source with the palette of the surface drawn on.
+indexed source with the palette of the surface drawn on. `blend_surface_indices` keeps an
+indexed source's indices whatever its palette: palette-cycling art drawn after the palette has
+changed. The alpha test, the draw function and the index table apply to it; the blend mode
+does not.
 
 ### Pixel Modes (surface_renderer only)
 

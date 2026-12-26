@@ -705,9 +705,7 @@ public:
      * indexed source's pixels are looked up in the table by their own indices. As in SDL's
      * blit, a pixel of the source's colour key is left out (a direct colour key matches the
      * colour bits alone), and an indexed source with this surface's palette (its colours begin
-     * this palette) keeps its indices: with no table set it is drawn as through the default
-     * table, which writes them as they are, in any mode and with its alpha not modded; the
-     * alpha test and the draw function still apply.
+     * this palette) keeps its indices, drawn as blend_surface_indices() draws them, in any mode.
      * @param src Source surface to blend
      * @param src_rect Source rectangle (nullopt for entire surface)
      * @param dst_pos Destination position
@@ -725,7 +723,34 @@ public:
                                 static_cast<double>(get_width(*src_rect)),
                                 static_cast<double>(get_height(*src_rect))};
         }
-        return blend_surface_impl(src, area, dst_pos, mode);
+        return blend_surface_impl(src, area, dst_pos, mode, false);
+    }
+
+    /**
+     * @brief Draw another renderer's indexed surface onto this indexed one by its indices,
+     *        whatever the source's palette; the part of @p src_rect within the source is drawn,
+     *        at @p dst_pos. A renderer may draw its own surface onto itself.
+     *
+     * A pixel of the source's colour key is left out. Then, as for blend_surface(), the alpha
+     * test (by the alpha of the pixel's colour in the source's palette) and the draw function
+     * (given that colour, its alpha scaled by the draw alpha mod) apply; the other pixels take
+     * the index the index table gives for theirs, or theirs as it is with no table set. The
+     * blend mode does not apply: indices do not mix. An index this surface's format cannot
+     * hold goes by its colour's nearest palette index.
+     * @return Error unless both surfaces are indexed
+     */
+    template<rect_like R = rect<int>>
+    expected<void, std::string> blend_surface_indices(
+        const surface_renderer& src,
+        const std::optional<R>& src_rect,
+        const point<int>& dst_pos) {
+        std::optional<rect<double>> area;
+        if (src_rect.has_value()) {
+            area = rect<double>{static_cast<double>(get_x(*src_rect)), static_cast<double>(get_y(*src_rect)),
+                                static_cast<double>(get_width(*src_rect)),
+                                static_cast<double>(get_height(*src_rect))};
+        }
+        return blend_surface_impl(src, area, dst_pos, blend_mode::none, true);
     }
 
     /**
@@ -805,9 +830,11 @@ private:
     SDLPP_EXPORT expected<void, std::string> polygon_impl(bool close);
     SDLPP_EXPORT expected<void, std::string> fill_polygon_impl();
     SDLPP_EXPORT expected<void, std::string> polygon_aa_impl(bool close);
+    // by_indices: blend_surface_indices(), else blend_surface().
     SDLPP_EXPORT expected<void, std::string> blend_surface_impl(const surface_renderer& src,
                                                                 const std::optional<rect<double>>& src_rect,
-                                                                const point<int>& dst_pos, blend_mode mode);
+                                                                const point<int>& dst_pos, blend_mode mode,
+                                                                bool by_indices);
     SDLPP_EXPORT expected<void, std::string> gradient_impl(double x, double y, double w, double h, const color& c1,
                                                            const color& c2, const color& c3, const color& c4);
 };

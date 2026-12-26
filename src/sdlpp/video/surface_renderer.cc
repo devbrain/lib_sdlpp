@@ -803,7 +803,8 @@ expected<void, std::string> surface_renderer::polygon_aa_impl(bool close) {
 
 expected<void, std::string> surface_renderer::blend_surface_impl(const surface_renderer& src,
                                                                  const std::optional<rect<double>>& src_rect,
-                                                                 const point<int>& dst_pos, blend_mode mode) {
+                                                                 const point<int>& dst_pos, blend_mode mode,
+                                                                 bool by_indices) {
     if (auto idle = not_drawing(); !idle) {
         return idle;
     }
@@ -815,6 +816,10 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
     }
     if (!detail::known_blend_mode(mode)) {
         return make_unexpectedf("Invalid blend mode");
+    }
+    if (by_indices
+        && (!SDL_ISPIXELFORMAT_INDEXED(src.surface_->format) || !SDL_ISPIXELFORMAT_INDEXED(surface_->format))) {
+        return make_unexpectedf("blend_surface_indices draws an indexed surface onto an indexed one");
     }
     SDL_Surface* from = src.surface_;
     // The source area, cut to the source; what remains lands where it would have.
@@ -870,10 +875,10 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
     };
     // An indexed source's pixels are drawn with their indices, which an index table looks up.
     const bool indexed = codec->indexed();
-    // An indexed source with this surface's palette (its colours begin this palette, as SDL's
-    // blit has it) is drawn as through the default index table when no table is set: its
-    // indices are written as they are.
-    const bool same_palette = [&] {
+    // Drawn by its indices, a source goes as through the default index table when no table is
+    // set: its indices are written as they are. So does an indexed source with this surface's
+    // palette (its colours begin this palette, as SDL's blit has it).
+    const bool keeps_indices = by_indices || [&] {
         const SDL_Palette* own = SDL_GetSurfacePalette(surface_);
         const SDL_Palette* theirs = SDL_GetSurfacePalette(from);
         if (!indexed || !SDL_ISPIXELFORMAT_INDEXED(surface_->format) || own == nullptr || theirs == nullptr) {
@@ -931,7 +936,7 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
         }
     }
     detail::draw_state state = state_for(mode);
-    if (same_palette && state.table == nullptr) {
+    if (keeps_indices && state.table == nullptr) {
         // Never destroyed: a draw from a static object's destructor may still need it.
         static const index_table* const copies_indices = new index_table;
         state.table = copies_indices->data();
