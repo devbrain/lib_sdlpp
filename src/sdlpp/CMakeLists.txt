@@ -109,6 +109,8 @@ target_sources(sdlpp PRIVATE
         video/renderer_dda.cc
         video/renderer_read_pixels.cc
         video/surface.cc
+        video/surface_pixels.cc
+        video/surface_raster.cc
         video/surface_renderer.cc
 )
 
