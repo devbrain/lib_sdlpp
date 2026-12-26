@@ -888,20 +888,34 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
     // A direct colour key matches the colour bits alone.
     std::optional<std::uint32_t> key;
     std::uint32_t key_bits = ~std::uint32_t{0};
+    const SDL_PixelFormatDetails* key_format = nullptr;
     if (SDL_SurfaceHasColorKey(from)) {
         Uint32 k = 0;
         if (!SDL_GetSurfaceColorKey(from, &k)) {
             return make_unexpectedf(get_error());
         }
         if (!indexed) {
-            const SDL_PixelFormatDetails* details = SDL_GetPixelFormatDetails(from->format);
-            if (details == nullptr) {
+            key_format = SDL_GetPixelFormatDetails(from->format);
+            if (key_format == nullptr) {
                 return make_unexpectedf(get_error());
             }
-            key_bits = details->Rmask | details->Gmask | details->Bmask;
+            key_bits = key_format->Rmask | key_format->Gmask | key_format->Bmask;
         }
         key = k & key_bits;
     }
+    // A pixel's value as a colour key holds it: what is stored, but for a 24-bit pixel, which
+    // SDL builds from its channels by the format's shifts whatever the byte order.
+    const bool key_by_channels = key_format != nullptr && key_format->bytes_per_pixel == 3;
+    const auto keyed = [&](std::uint32_t v, const detail::channels& c) {
+        if (!key) {
+            return false;
+        }
+        const std::uint32_t as_key = key_by_channels
+                                         ? (c.r << key_format->Rshift) | (c.g << key_format->Gshift)
+                                               | (c.b << key_format->Bshift)
+                                         : v;
+        return (as_key & key_bits) == *key;
+    };
     // Drawn onto its own surface, the source is read before any of it is written over.
     auto& kept = scratch();
     const bool onto_itself = from == surface_;
@@ -918,8 +932,9 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
     }
     detail::draw_state state = state_for(mode);
     if (same_palette && state.table == nullptr) {
-        static const index_table copies_indices;
-        state.table = copies_indices.data();
+        // Never destroyed: a draw from a static object's destructor may still need it.
+        static const index_table* const copies_indices = new index_table;
+        state.table = copies_indices->data();
     }
     return with_sink(surface_, kept, box, state, false, [&](pixel_sink& sink) {
         std::size_t next = 0;
@@ -935,7 +950,7 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
                     v = value(x, y);
                     c = codec->unmap(v);
                 }
-                if (key && (v & key_bits) == *key) {
+                if (keyed(v, c)) {
                     continue;
                 }
                 const color as_color{static_cast<uint8_t>(c.r), static_cast<uint8_t>(c.g),

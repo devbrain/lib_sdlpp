@@ -1295,39 +1295,44 @@ TEST_SUITE("surface_renderer pixel modes") {
         constexpr int h = 4;
         const color blue{0, 0, 255, 255};
         surface_renderer painter(w, h, SDL_PIXELFORMAT_ARGB8888);
-        surface_renderer source(w, h, SDL_PIXELFORMAT_ARGB8888);
-        SDL_Surface* s = source.get_surface();
-        // Red in the even columns, green in the odd; the top row half transparent.
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const bool red = x % 2 == 0;
-                REQUIRE(SDL_WriteSurfacePixel(s, x, y, red ? 255 : 0, red ? 0 : 255, 0, y == 0 ? 128 : 255));
-            }
-        }
-        const auto drawn = [&](bool keyed) {
-            REQUIRE(painter.set_draw_color(blue));
-            REQUIRE(painter.clear());
-            REQUIRE(SDL_SetSurfaceColorKey(s, keyed, SDL_MapSurfaceRGBA(s, 255, 0, 0, 255)));
-            REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::none));
+        for (const SDL_PixelFormat format : {SDL_PIXELFORMAT_ARGB8888, SDL_PIXELFORMAT_XRGB8888, SDL_PIXELFORMAT_RGB24,
+                                             SDL_PIXELFORMAT_BGR24, SDL_PIXELFORMAT_RGB565}) {
+            CAPTURE(name_of(format));
+            surface_renderer source(w, h, format);
+            SDL_Surface* s = source.get_surface();
+            // Brown in the even columns, green in the odd; the top row half transparent where the
+            // format holds alpha. Brown's channels are not all ones in their low bits, as a 16-bit
+            // format's key must be matched by its stored bits.
             for (int y = 0; y < h; ++y) {
                 for (int x = 0; x < w; ++x) {
-                    CAPTURE(x);
-                    CAPTURE(y);
-                    Uint8 r, g, b, a;
-                    REQUIRE(SDL_ReadSurfacePixel(painter.get_surface(), x, y, &r, &g, &b, &a));
-                    const bool red = x % 2 == 0;
-                    const int alpha = y == 0 ? 128 : 255;
-                    if (red && keyed) {
-                        CHECK((int{r} == 0 && int{g} == 0 && int{b} == 255 && int{a} == 255));
-                    } else {
-                        CHECK((int{r} == (red ? 255 : 0) && int{g} == (red ? 0 : 255) && int{b} == 0
-                               && int{a} == alpha));
+                    const bool brown = x % 2 == 0;
+                    REQUIRE(SDL_WriteSurfacePixel(s, x, y, brown ? 200 : 0, brown ? 90 : 255, brown ? 20 : 0,
+                                                  y == 0 ? 128 : 255));
+                }
+            }
+            for (const bool keyed : {true, false}) {
+                CAPTURE(keyed);
+                REQUIRE(painter.set_draw_color(blue));
+                REQUIRE(painter.clear());
+                REQUIRE(SDL_SetSurfaceColorKey(s, keyed, SDL_MapSurfaceRGBA(s, 200, 90, 20, 255)));
+                REQUIRE(painter.blend_surface(source, std::optional<rect_i>{}, point_i{0, 0}, blend_mode::none));
+                for (int y = 0; y < h; ++y) {
+                    for (int x = 0; x < w; ++x) {
+                        CAPTURE(x);
+                        CAPTURE(y);
+                        Uint8 r, g, b, a;
+                        REQUIRE(SDL_ReadSurfacePixel(painter.get_surface(), x, y, &r, &g, &b, &a));
+                        Uint8 sr, sg, sb, sa;
+                        REQUIRE(SDL_ReadSurfacePixel(s, x, y, &sr, &sg, &sb, &sa));
+                        if (x % 2 == 0 && keyed) {
+                            CHECK((int{r} == 0 && int{g} == 0 && int{b} == 255 && int{a} == 255));
+                        } else {
+                            CHECK((r == sr && g == sg && b == sb && a == sa));
+                        }
                     }
                 }
             }
-        };
-        drawn(true);
-        drawn(false);
+        }
 
         // An indexed key is an index, drawn onto another surface and onto the source itself.
         surface_renderer indexed(w, h, SDL_PIXELFORMAT_INDEX8);

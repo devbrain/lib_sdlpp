@@ -706,7 +706,8 @@ public:
      * blit, a pixel of the source's colour key is left out (a direct colour key matches the
      * colour bits alone), and an indexed source with this surface's palette (its colours begin
      * this palette) keeps its indices: with no table set it is drawn as through the default
-     * table, which writes them as they are.
+     * table, which writes them as they are, in any mode and with its alpha not modded; the
+     * alpha test and the draw function still apply.
      * @param src Source surface to blend
      * @param src_rect Source rectangle (nullopt for entire surface)
      * @param dst_pos Destination position
