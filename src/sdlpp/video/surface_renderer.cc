@@ -33,7 +33,7 @@ namespace detail {
         std::vector<std::int64_t> crossings;
         std::vector<double> work;
         std::vector<channels> source;
-        std::vector<std::uint8_t> source_index;
+        std::vector<std::uint32_t> source_value;
         bool drawing = false; // a draw is under way, its draw function perhaps calling back
         std::optional<pixel_codec> codec;
         const SDL_Surface* codec_surface = nullptr;
@@ -870,23 +870,58 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
     };
     // An indexed source's pixels are drawn with their indices, which an index table looks up.
     const bool indexed = codec->indexed();
+    // An indexed source with this surface's palette (its colours begin this palette, as SDL's
+    // blit has it) is drawn as through the default index table when no table is set: its
+    // indices are written as they are.
+    const bool same_palette = [&] {
+        const SDL_Palette* own = SDL_GetSurfacePalette(surface_);
+        const SDL_Palette* theirs = SDL_GetSurfacePalette(from);
+        if (!indexed || !SDL_ISPIXELFORMAT_INDEXED(surface_->format) || own == nullptr || theirs == nullptr) {
+            return false;
+        }
+        return own == theirs
+               || (theirs->ncolors <= own->ncolors
+                   && std::memcmp(theirs->colors, own->colors,
+                                  static_cast<std::size_t>(theirs->ncolors) * sizeof(SDL_Color)) == 0);
+    }();
+    // The source's colour key: its pixels of that value are left out, as SDL's blit leaves them.
+    // A direct colour key matches the colour bits alone.
+    std::optional<std::uint32_t> key;
+    std::uint32_t key_bits = ~std::uint32_t{0};
+    if (SDL_SurfaceHasColorKey(from)) {
+        Uint32 k = 0;
+        if (!SDL_GetSurfaceColorKey(from, &k)) {
+            return make_unexpectedf(get_error());
+        }
+        if (!indexed) {
+            const SDL_PixelFormatDetails* details = SDL_GetPixelFormatDetails(from->format);
+            if (details == nullptr) {
+                return make_unexpectedf(get_error());
+            }
+            key_bits = details->Rmask | details->Gmask | details->Bmask;
+        }
+        key = k & key_bits;
+    }
     // Drawn onto its own surface, the source is read before any of it is written over.
     auto& kept = scratch();
     const bool onto_itself = from == surface_;
     kept.source.clear();
-    kept.source_index.clear();
+    kept.source_value.clear();
     if (onto_itself) {
         for (std::int64_t y = y_from; y <= y_to; ++y) {
             for (std::int64_t x = x_from; x <= x_to; ++x) {
                 const std::uint32_t v = value(x, y);
                 kept.source.push_back(codec->unmap(v));
-                if (indexed) {
-                    kept.source_index.push_back(static_cast<std::uint8_t>(v));
-                }
+                kept.source_value.push_back(v);
             }
         }
     }
-    return with_sink(surface_, kept, box, state_for(mode), false, [&](pixel_sink& sink) {
+    detail::draw_state state = state_for(mode);
+    if (same_palette && state.table == nullptr) {
+        static const index_table copies_indices;
+        state.table = copies_indices.data();
+    }
+    return with_sink(surface_, kept, box, state, false, [&](pixel_sink& sink) {
         std::size_t next = 0;
         for (std::int64_t y = y_from; y <= y_to; ++y) {
             for (std::int64_t x = x_from; x <= x_to; ++x) {
@@ -894,11 +929,14 @@ expected<void, std::string> surface_renderer::blend_surface_impl(const surface_r
                 detail::channels c{};
                 if (onto_itself) {
                     c = kept.source[next];
-                    v = indexed ? kept.source_index[next] : 0u;
+                    v = kept.source_value[next];
                     ++next;
                 } else {
                     v = value(x, y);
                     c = codec->unmap(v);
+                }
+                if (key && (v & key_bits) == *key) {
+                    continue;
                 }
                 const color as_color{static_cast<uint8_t>(c.r), static_cast<uint8_t>(c.g),
                                      static_cast<uint8_t>(c.b), static_cast<uint8_t>(c.a)};

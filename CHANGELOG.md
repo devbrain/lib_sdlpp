@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `video/index_table.hh`: 256 by 256 indices, a value type; the default copies indices
   exactly; `translucent()`, `shade()`, `recolor()` and `from_function()` build one from a
   palette of up to 256 colours.
+- `surface_renderer::blend_surface()` follows SDL's blit in two ways: a pixel of the source's
+  colour key is left out (a direct key matches the colour bits alone), and an indexed source
+  with the palette of the surface drawn on (its colours begin that palette) keeps its indices,
+  drawn as through the default index table when no table is set; the alpha test and the draw
+  function still come first. Before, its pixels went by colour, so a colour the palette
+  repeats landed on its first entry.
 
 #### Palette textures (`texture`, `palette`, `renderer`)
 - Added `texture::create_indexed(renderer, surface, access)`: an INDEX8 texture of an indexed

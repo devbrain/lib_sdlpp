@@ -897,6 +897,10 @@ dst_renderer.blend_surface(src_renderer, src_rect, {100, 100},
                           sdlpp::blend_mode::blend);
 ```
 
+`blend_surface` draws each source pixel as a point of its colour, through the pixel modes
+below, and as SDL's blit does it leaves out the source's colour key and keeps the indices of an
+indexed source with the palette of the surface drawn on.
+
 ### Pixel Modes (surface_renderer only)
 
 Draw state every draw but `clear()` follows: the alpha test, the draw alpha mod, then a draw

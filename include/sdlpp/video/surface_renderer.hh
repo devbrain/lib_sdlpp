@@ -699,6 +699,14 @@ public:
      *        own format; the part of @p src_rect within the source is drawn, at @p dst_pos.
      *        A renderer may draw its own surface onto itself: the source is read before any
      *        of it is drawn over.
+     *
+     * Each pixel is drawn in its colour through the alpha test, the draw alpha mod, the draw
+     * function and the index table, as a point of that colour would be, but in @p mode; an
+     * indexed source's pixels are looked up in the table by their own indices. As in SDL's
+     * blit, a pixel of the source's colour key is left out (a direct colour key matches the
+     * colour bits alone), and an indexed source with this surface's palette (its colours begin
+     * this palette) keeps its indices: with no table set it is drawn as through the default
+     * table, which writes them as they are.
      * @param src Source surface to blend
      * @param src_rect Source rectangle (nullopt for entire surface)
      * @param dst_pos Destination position
