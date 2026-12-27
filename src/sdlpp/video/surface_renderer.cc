@@ -777,6 +777,22 @@ expected<void, std::string> surface_renderer::fill_polygon_impl() {
                      });
 }
 
+expected<void, std::string> surface_renderer::fill_polygon_area_impl() {
+    if (auto idle = not_drawing(); !idle) {
+        return idle;
+    }
+    const std::size_t count = points_.size() / 2;
+    if (count < 3) {
+        return make_unexpectedf("Polygon needs at least 3 vertices to fill");
+    }
+    if (!finite_span(points_)) {
+        return make_unexpectedf(not_finite);
+    }
+    auto& kept = scratch();
+    return with_sink(surface_, kept, detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
+                     [&](pixel_sink& sink) { detail::raster_polygon_area(sink, points_, kept.crossings); });
+}
+
 expected<void, std::string> surface_renderer::polygon_aa_impl(bool close) {
     if (auto idle = not_drawing(); !idle) {
         return idle;

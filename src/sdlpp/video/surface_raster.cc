@@ -821,6 +821,66 @@ namespace sdlpp::detail {
         }
     }
 
+    void raster_polygon_area(pixel_sink& sink, std::span <const double> xy, std::vector <std::int64_t>& crossings) {
+        const std::size_t n = xy.size() / 2;
+        if (n == 0) {
+            return;
+        }
+        const auto x_of = [&](std::size_t i) { return xy[2 * i]; };
+        const auto y_of = [&](std::size_t i) { return xy[2 * i + 1]; };
+        double y_min = y_of(0);
+        double y_max = y_of(0);
+        for (std::size_t i = 1; i < n; ++i) {
+            y_min = std::min(y_min, y_of(i));
+            y_max = std::max(y_max, y_of(i));
+        }
+        const pixel_box& box = sink.box();
+        // The rows whose centres lie from the top (included) to the bottom (left out).
+        const std::int64_t y_from = std::max(box.y0, floor_held(std::ceil(y_min)));
+        const std::int64_t y_to = std::min(box.y1, floor_held(std::ceil(y_max)) - 1);
+        // A row's crossings matter between the box's edges; past them only their count does.
+        const std::int64_t x_lo = box.x0 - 1;
+        const std::int64_t x_hi = box.x1 + 2;
+        for (std::int64_t y = y_from; y <= y_to; ++y) {
+            const auto row = static_cast <double>(y);
+            crossings.clear();
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t j = (i + 1) % n;
+                const double px = x_of(i);
+                const double py = y_of(i);
+                const double qx = x_of(j);
+                const double qy = y_of(j);
+                // An edge holds the rows from its top end on, its bottom end left out, so a
+                // vertex on a row counts once and a level edge never.
+                if (!((py <= row && qy > row) || (qy <= row && py > row))) {
+                    continue;
+                }
+                // ceil of where the edge crosses the row, so a centre on an edge the row comes
+                // in by is inside and one on an edge it leaves by is not. From the top end when
+                // the ends are held, so an edge shared by two polygons, or walked both ways in
+                // one, crosses at the same place whichever way it runs; the product first, so a
+                // crossing on a whole number is found exactly for corners on halves or quarters
+                // of a pixel within reach. From the point of the line nearest the box otherwise.
+                const bool down = py < qy;
+                const double tx = down ? px : qx;
+                const double ty = down ? py : qy;
+                const double bx = down ? qx : px;
+                const double by = down ? qy : py;
+                const std::int64_t c = held(px) && held(py) && held(qx) && held(qy)
+                                           ? floor_held(std::ceil(tx + (row - ty) * (bx - tx) / (by - ty)))
+                                           : crossing(box, tx, ty, bx, by, y);
+                crossings.push_back(std::clamp(c, x_lo, x_hi));
+            }
+            std::sort(crossings.begin(), crossings.end());
+            // The centres from each crossing up to the next one, that one left out.
+            for (std::size_t i = 0; i + 1 < crossings.size(); i += 2) {
+                if (crossings[i] <= crossings[i + 1] - 1) {
+                    sink.span(y, crossings[i], crossings[i + 1] - 1);
+                }
+            }
+        }
+    }
+
     // --- curves ---
 
     void polyline::line_to(double x, double y) {

@@ -117,6 +117,40 @@ namespace {
         return out;
     }
 
+    // The pixels whose centres lie inside the polygon through @p quarters (x, y in quarter pixels)
+    // by the even-odd rule, worked out exactly: a centre is inside when an odd number of edges,
+    // each holding the rows from its top end on and its bottom end left out, cross its row at or
+    // left of it -- so a centre on an edge is inside where the polygon lies to the right of the
+    // edge, or below it on a level edge.
+    [[nodiscard]] pixel_set area_oracle(const std::vector<std::pair<long long, long long>>& quarters, int w, int h) {
+        pixel_set out;
+        const std::size_t n = quarters.size();
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const long long cx = 4LL * x;
+                const long long cy = 4LL * y;
+                int count = 0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const auto [px, py] = quarters[i];
+                    const auto [qx, qy] = quarters[(i + 1) % n];
+                    if (!((py <= cy && qy > cy) || (qy <= cy && py > cy))) {
+                        continue;
+                    }
+                    // crossing <= cx, as px + (cy - py) (qx - px) / (qy - py) <= cx, times qy - py.
+                    const long long lhs = (cy - py) * (qx - px);
+                    const long long rhs = (cx - px) * (qy - py);
+                    if (qy > py ? lhs <= rhs : lhs >= rhs) {
+                        ++count;
+                    }
+                }
+                if (count % 2 == 1) {
+                    out.insert({x, y});
+                }
+            }
+        }
+        return out;
+    }
+
     // The pixels whose centres lie within thickness / 2 of a segment, an edge centre belonging
     // where the edge faces up or left.
     [[nodiscard]] pixel_set thick_oracle(double x0, double y0, double x1, double y1, double thickness, int w, int h) {
@@ -771,6 +805,155 @@ TEST_SUITE("surface_renderer") {
         REQUIRE(c.r.fill_rect(rect_i{4, 5, 9, 7}));
         CHECK(includes(c.lit(), outline));
         CHECK(c.lit().size() == 63u);
+    }
+
+    TEST_CASE("fill_polygon_area fills the pixels whose centres lie inside, a centre on an edge inside where the "
+              "polygon lies right of it or below a level one") {
+        constexpr int w = 40;
+        constexpr int h = 32;
+        canvas c(w, h);
+        c.count_writes();
+        // A square whose corners lie between pixels, and one whose corners are centres: the same
+        // 4 x 4 pixels, its left and top edges in, its right and bottom ones out.
+        pixel_set square;
+        for (int y = 0; y < 4; ++y) {
+            for (int x = 0; x < 4; ++x) {
+                square.insert({x + 2, y + 3});
+            }
+        }
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{{1.5, 2.5}, {5.5, 2.5}, {5.5, 6.5}, {1.5, 6.5}}));
+        CHECK(c.lit() == square);
+        c.wipe();
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_i>{{2, 3}, {6, 3}, {6, 7}, {2, 7}}));
+        CHECK(c.lit() == square);
+        // Either winding.
+        c.wipe();
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_i>{{2, 3}, {2, 7}, {6, 7}, {6, 3}}));
+        CHECK(c.lit() == square);
+
+        // Polygons with corners on quarter pixels, convex, concave and crossing themselves, so
+        // centres often lie on edges and corners: as the exact even-odd count gives, each pixel
+        // once.
+        std::mt19937 gen(29);
+        std::uniform_int_distribution<long long> coord_x(-24, 4 * (w + 6));
+        std::uniform_int_distribution<long long> coord_y(-24, 4 * (h + 6));
+        std::uniform_int_distribution<int> corners(3, 8);
+        std::uniform_int_distribution<int> grid(0, 2);
+        for (int i = 0; i < 300; ++i) {
+            // Corners on whole pixels, half pixels or quarter pixels.
+            const long long step = grid(gen) == 0 ? 4 : (grid(gen) == 0 ? 2 : 1);
+            std::vector<std::pair<long long, long long>> quarters;
+            std::vector<point_d> vertices;
+            const int n = corners(gen);
+            for (int k = 0; k < n; ++k) {
+                const long long qx = coord_x(gen) / step * step;
+                const long long qy = coord_y(gen) / step * step;
+                quarters.emplace_back(qx, qy);
+                vertices.push_back(point_d{static_cast<double>(qx) / 4.0, static_cast<double>(qy) / 4.0});
+            }
+            CAPTURE(i);
+            c.wipe();
+            REQUIRE(c.r.fill_polygon_area(vertices));
+            CHECK(c.lit() == area_oracle(quarters, w, h));
+            CHECK(c.most_writes() <= 1);
+        }
+
+        // Polygons that share an edge share no pixel: a fan of triangles from a centre covers
+        // what the whole does, each pixel once.
+        c.wipe();
+        const std::vector<point_d> ring{{3.0, 2.0}, {30.25, 4.5}, {36.0, 20.0}, {20.5, 29.0}, {5.0, 22.75}};
+        for (std::size_t k = 0; k < ring.size(); ++k) {
+            REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{{18.0, 14.0}, ring[k], ring[(k + 1) % ring.size()]}));
+        }
+        const pixel_set fanned = c.lit();
+        CHECK(c.most_writes() == 1);
+        c.wipe();
+        REQUIRE(c.r.fill_polygon_area(ring));
+        CHECK(c.lit() == fanned);
+
+        // Corners anywhere: an edge two polygons share, walked one way by each, crosses each row
+        // at one place, so a fan from any point covers what the whole does, each pixel once.
+        c.wipe();
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{{11.9, 21.1}, {0.6, 32.4}, {0.0, 21.1}}));
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{{0.6, 32.4}, {11.9, 21.1}, {11.9, 32.4}}));
+        CHECK(c.most_writes() == 1);
+        {
+            const pixel_set halves = c.lit();
+            c.wipe();
+            REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{{0.0, 21.1}, {11.9, 21.1}, {11.9, 32.4}, {0.6, 32.4}}));
+            CHECK(c.lit() == halves);
+        }
+        std::uniform_real_distribution<double> real_x(-3.0, w + 3.0);
+        std::uniform_real_distribution<double> real_y(-3.0, h + 3.0);
+        // A sixth of a turn each, jittered, so two corners in a row are well under half a turn
+        // and well over nothing apart: the polygon is star-shaped about the centre, which the
+        // fan's triangles share, and stays so with every point moved to the nearest third of a
+        // pixel. Thirds are not doubles, so crossings fall a hair either side of whole numbers,
+        // where an edge worked out from either end would round two ways.
+        constexpr double sixth = 6.283185307179586 / 6.0;
+        std::uniform_real_distribution<double> jitter(0.2 * sixth, 0.8 * sixth);
+        std::uniform_real_distribution<double> reach(4.0, 25.0);
+        const auto thirds = [](double v) { return std::round(v * 3.0) / 3.0; };
+        for (int i = 0; i < 200; ++i) {
+            CAPTURE(i);
+            const point_d centre{thirds(real_x(gen)), thirds(real_y(gen))};
+            std::vector<point_d> around;
+            for (int k = 0; k < 6; ++k) {
+                const double a = sixth * k + jitter(gen);
+                const double r = reach(gen);
+                around.push_back(point_d{thirds(centre.x + r * std::cos(a)), thirds(centre.y + r * std::sin(a))});
+            }
+            c.wipe();
+            for (std::size_t k = 0; k < around.size(); ++k) {
+                const point_d& next = around[(k + 1) % around.size()];
+                REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{centre, around[k], next}));
+            }
+            const pixel_set fan = c.lit();
+            CHECK(c.most_writes() <= 1);
+            c.wipe();
+            REQUIRE(c.r.fill_polygon_area(around));
+            CHECK(c.lit() == fan);
+        }
+
+        // No outline: a sliver less than a pixel wide between centres fills nothing, where
+        // fill_polygon draws its outline.
+        c.wipe();
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{{2.0, 5.2}, {30.0, 5.2}, {30.0, 5.8}, {2.0, 5.8}}));
+        CHECK(c.lit().empty());
+
+        // Too few corners, or one not finite, is refused.
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        CHECK_FALSE(c.r.fill_polygon_area(std::vector<point_d>{{0, 0}, {5, 0}}));
+        CHECK_FALSE(c.r.fill_polygon_area(std::vector<point_d>{{0, 0}, {5, 0}, {nan, 5}}));
+    }
+
+    TEST_CASE("fill_polygon_area keeps to the clip rectangle, and a polygon far off draws what shows") {
+        constexpr int w = 30;
+        constexpr int h = 20;
+        canvas c(w, h);
+        c.count_writes();
+        REQUIRE(c.r.set_clip_rect(std::optional<rect_i>{rect_i{5, 4, 10, 6}}));
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_i>{{-10, -10}, {50, -10}, {50, 50}, {-10, 50}}));
+        CHECK(c.lit().size() == 60u);
+        CHECK(c.lit().count({5, 4}) == 1u);
+        CHECK(c.lit().count({14, 9}) == 1u);
+        REQUIRE(c.r.reset_clip_rect());
+
+        // A triangle whose corners are past 2^61: the pixels right of its diagonal, give or take
+        // the diagonal's own.
+        c.wipe();
+        REQUIRE(c.r.fill_polygon_area(std::vector<point_d>{{-1e30, -1e30}, {1e30, 1e30}, {1e30, -1e30}}));
+        const pixel_set lit = c.lit();
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                if (x > y) {
+                    CHECK(lit.count({x, y}) == 1u);
+                } else if (x < y) {
+                    CHECK(lit.count({x, y}) == 0u);
+                }
+            }
+        }
+        CHECK(c.most_writes() == 1);
     }
 
     TEST_CASE("a circle or ellipse fills the pixels whose edge facing the centre is inside, its outline the "

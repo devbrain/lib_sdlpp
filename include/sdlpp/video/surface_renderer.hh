@@ -649,6 +649,30 @@ public:
     }
 
     /**
+     * @brief Fill the area a polygon encloses, its vertices where they are, not rounded to
+     *        pixels: the pixels whose centres lie inside it by the even-odd rule
+     *
+     * A centre on an edge is inside where the polygon lies to the right of the edge, or below it
+     * on a level edge -- a GPU's top-left rule -- so polygons that share an edge share no pixel,
+     * and the square with corners (-0.5, -0.5) and (3.5, 3.5) fills the 4 x 4 pixels from
+     * (0, 0). The outline is not drawn: fill_polygon() covers it. Each pixel
+     * is drawn once.
+     * @param vertices Container of vertices
+     * @return Expected<void> - empty on success, error message on failure
+     */
+    template<typename Container>
+    requires requires(Container c) {
+        typename Container::value_type;
+        requires point_like<typename Container::value_type>;
+        { std::begin(c) };
+        { std::end(c) };
+    }
+    expected<void, std::string> fill_polygon_area(const Container& vertices) {
+        take_points(vertices);
+        return fill_polygon_area_impl();
+    }
+
+    /**
      * @brief Draw an antialiased polygon outline
      * @param vertices Container of vertices
      * @param close Whether to close the polygon
@@ -829,6 +853,7 @@ private:
     SDLPP_EXPORT expected<void, std::string> catmull_rom_impl(float tension);
     SDLPP_EXPORT expected<void, std::string> polygon_impl(bool close);
     SDLPP_EXPORT expected<void, std::string> fill_polygon_impl();
+    SDLPP_EXPORT expected<void, std::string> fill_polygon_area_impl();
     SDLPP_EXPORT expected<void, std::string> polygon_aa_impl(bool close);
     // by_indices: blend_surface_indices(), else blend_surface().
     SDLPP_EXPORT expected<void, std::string> blend_surface_impl(const surface_renderer& src,

@@ -200,6 +200,13 @@ namespace sdlpp::detail {
     void raster_polygon_fill(pixel_sink& sink, std::span <const double> xy, std::vector <pixel_pos>& vertices,
                              std::vector <std::int64_t>& crossings);
 
+    /// The area the polygon through @p xy (x, y pairs) encloses, its vertices where they are:
+    /// the pixels whose centres lie inside it by the even-odd rule, a centre on an edge inside
+    /// where the polygon lies to the right of the edge, or below it on a level edge, so polygons
+    /// that share an edge share no pixel; no outline. Each pixel once. @p crossings is room to
+    /// work in.
+    void raster_polygon_area(pixel_sink& sink, std::span <const double> xy, std::vector <std::int64_t>& crossings);
+
     /// Lines joining points, each point rounded to its pixel; a point the shape skips starts a
     /// new run of lines.
     class polyline {

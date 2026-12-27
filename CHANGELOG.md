@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+#### Polygon area fill (`surface_renderer`)
+- Added `fill_polygon_area(vertices)`: the area a polygon encloses, its vertices where they
+  are, not rounded to pixels; the pixels whose centres lie inside by the even-odd rule, a
+  centre on an edge inside where the polygon lies to the right of the edge, or below it on a
+  level edge (a GPU's top-left rule), each pixel once and no outline.
+  Polygons that share an edge share no pixel, and the corners (-0.5, -0.5) and (3.5, 3.5) fill
+  4 x 4 pixels. `fill_polygon()` still rounds the vertices and covers its outline.
+
 #### Line pattern offset
 - Added `line_style::offset`: how far into its dash or dot pattern a line starts, in pixels,
   taken modulo the period (negative too; not finite counts as 0). Raising it moves the dashes
