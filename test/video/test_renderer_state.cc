@@ -113,6 +113,28 @@ TEST_CASE("renderer state wrappers preserve precision and target state") {
         CHECK(plain->width == 80);
     }
 
+    SUBCASE("a released target guard leaves the target bound") {
+        auto canvas = sdlpp::texture::create(*renderer, sdlpp::pixel_format_enum::RGBA8888,
+                                           sdlpp::texture_access::target, 4, 4);
+        REQUIRE(canvas);
+        {
+            sdlpp::renderer::target_guard guard(*renderer, *canvas);
+            CHECK(renderer->is_target(*canvas));
+            guard.release();
+            CHECK(guard.restore());               // nothing left to restore
+            CHECK(renderer->is_target(*canvas));
+        }
+        CHECK(renderer->is_target(*canvas));
+        {
+            sdlpp::renderer::target_guard moved_from(*renderer);
+            sdlpp::renderer::target_guard taken(std::move(moved_from));
+            taken.release();
+        }
+        CHECK(renderer->is_target(*canvas));
+        REQUIRE(renderer->set_target(sdlpp::texture{}));   // the default target again
+        CHECK_FALSE(renderer->has_texture_target());
+    }
+
     SUBCASE("max texture size and properties are reported") {
         CHECK(renderer->get_properties());
         const auto size = renderer->get_max_texture_size();

@@ -1002,6 +1002,12 @@ namespace sdlpp {
                 return {};
             }
 
+            /// Drop the duty to restore: the current target stays bound, and this guard
+            /// restores nothing, now or when destroyed.
+            void release() noexcept {
+                restored_ = true;
+            }
+
             /// Moving transfers the duty to restore; the moved-from guard restores nothing.
             target_guard(target_guard&& other) noexcept
                 : r_(other.r_), prev_target_(other.prev_target_), restored_(other.restored_) {
