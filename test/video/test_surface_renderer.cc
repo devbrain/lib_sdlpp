@@ -997,11 +997,40 @@ TEST_SUITE("surface_renderer") {
         CHECK(c.lit() == ellipse_oracle(21, 19, 6, 6, true, w, h));
     }
 
-    TEST_CASE("a circle's radius is positive; one far off or larger than the surface draws what shows") {
+    TEST_CASE("a radius of 0 is the centre pixel, a zero semi-axis the line along the other, as on a renderer") {
         canvas c(40, 30);
-        CHECK_FALSE(c.r.draw_circle(point_i{10, 10}, 0));
+        const auto drawn = [&](auto&& draw) {
+            c.wipe();
+            REQUIRE(draw());
+            return c.lit();
+        };
+        const pixel_set centre{{10, 10}};
+        CHECK(drawn([&] { return c.r.draw_circle(point_i{10, 10}, 0); }) == centre);
+        CHECK(drawn([&] { return c.r.fill_circle(point_i{10, 10}, 0); }) == centre);
+        CHECK(drawn([&] { return c.r.draw_ellipse(point_i{10, 10}, 0, 0); }) == centre);
+        CHECK(drawn([&] { return c.r.fill_ellipse(point_i{10, 10}, 0, 0); }) == centre);
+        // Whatever the angles: a point has none.
+        CHECK(drawn([&] { return c.r.draw_ellipse_arc(point_i{10, 10}, 0, 0, 1.0f, 2.0f); }) == centre);
+        CHECK(drawn([&] { return c.r.draw_circle(point_i{-1, 10}, 0); }).empty());
+
+        pixel_set across;
+        pixel_set down;
+        for (int i = -3; i <= 3; ++i) {
+            across.insert({10 + i, 10});
+            down.insert({10, 10 + i});
+        }
+        CHECK(drawn([&] { return c.r.draw_ellipse(point_i{10, 10}, 3, 0); }) == across);
+        CHECK(drawn([&] { return c.r.fill_ellipse(point_i{10, 10}, 3, 0); }) == across);
+        CHECK(drawn([&] { return c.r.draw_ellipse(point_i{10, 10}, 0, 3); }) == down);
+        CHECK(drawn([&] { return c.r.fill_ellipse(point_i{10, 10}, 0, 3); }) == down);
+        CHECK(drawn([&] { return c.r.draw_ellipse_arc(point_i{10, 10}, 3, 0, 0.0f, 7.0f); }) == across);
+    }
+
+    TEST_CASE("a circle's radius is not negative; one far off or larger than the surface draws what shows") {
+        canvas c(40, 30);
+        CHECK_FALSE(c.r.draw_circle(point_i{10, 10}, -1));
         CHECK_FALSE(c.r.fill_circle(point_i{10, 10}, -3));
-        CHECK_FALSE(c.r.draw_ellipse(point_i{10, 10}, 5, 0));
+        CHECK_FALSE(c.r.draw_ellipse(point_i{10, 10}, 5, -1));
         CHECK_FALSE(c.r.fill_ellipse(point_i{10, 10}, -1, 5));
         CHECK_FALSE(c.r.fill_circle(point_f{std::numeric_limits<float>::quiet_NaN(), 1.0f}, 3));
         CHECK(c.lit().empty());
@@ -1079,9 +1108,9 @@ TEST_SUITE("surface_renderer") {
         CHECK(c.lit() == ellipse_oracle(40, 30, 20, 20, false, w, h));
     }
 
-    TEST_CASE("an arc's radii are positive, its angles finite; a huge one draws what shows") {
+    TEST_CASE("an arc's radii are not negative, its angles finite; a huge one draws what shows") {
         canvas c(40, 30);
-        CHECK_FALSE(c.r.draw_ellipse_arc(point_i{20, 15}, 0, 5, 0.0f, 1.0f));
+        CHECK_FALSE(c.r.draw_ellipse_arc(point_i{20, 15}, -1, 5, 0.0f, 1.0f));
         CHECK_FALSE(c.r.draw_ellipse_arc(point_i{20, 15}, 5, -5, 0.0f, 1.0f));
         CHECK_FALSE(c.r.draw_ellipse_arc(point_i{20, 15}, 5, 5, std::numeric_limits<float>::quiet_NaN(), 1.0f));
         CHECK_FALSE(c.r.draw_ellipse_arc(point_i{20, 15}, 5, 5, 0.0f, std::numeric_limits<float>::infinity()));

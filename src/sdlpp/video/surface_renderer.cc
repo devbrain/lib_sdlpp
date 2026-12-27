@@ -607,8 +607,8 @@ expected<void, std::string> surface_renderer::ellipse_impl(double cx, double cy,
     if (!detail::all_finite({cx, cy})) {
         return make_unexpectedf(not_finite);
     }
-    if (rx <= 0 || ry <= 0) {
-        return make_unexpectedf(circle ? "Circle radius must be positive" : "Ellipse radii must be positive");
+    if (rx < 0 || ry < 0) {
+        return make_unexpectedf(circle ? "Circle radius must be non-negative" : "Ellipse radii must be non-negative");
     }
     const std::int64_t x = to_pixel(cx);
     const std::int64_t y = to_pixel(cy);
@@ -633,8 +633,8 @@ expected<void, std::string> surface_renderer::ellipse_arc_impl(double cx, double
     if (!std::isfinite(start) || !std::isfinite(end)) {
         return make_unexpectedf("Angles must be finite");
     }
-    if (rx <= 0 || ry <= 0) {
-        return make_unexpectedf("Ellipse radii must be positive");
+    if (rx < 0 || ry < 0) {
+        return make_unexpectedf("Ellipse radii must be non-negative");
     }
     const std::int64_t x = to_pixel(cx);
     const std::int64_t y = to_pixel(cy);
@@ -642,7 +642,8 @@ expected<void, std::string> surface_renderer::ellipse_arc_impl(double cx, double
     const bool circle = rx == ry;
     return with_sink(surface_, scratch(), detail::clip_box(surface_, clip_rect_), state_for(blend_mode_), false,
                      [&](pixel_sink& sink) {
-                         if (arc.is_full()) {
+                         // A point has no angle: the arc of one is the point, whatever the angles.
+                         if (arc.is_full() || (rx == 0 && ry == 0)) {
                              raster_conic_outline(sink, x, y, rx, ry, circle);
                              return;
                          }

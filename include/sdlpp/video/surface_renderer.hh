@@ -463,7 +463,7 @@ public:
     /**
      * @brief Draw a circle outline
      * @param center Center point
-     * @param radius Circle radius
+     * @param radius Circle radius, not negative; 0 draws the centre pixel
      * @return Expected<void> - empty on success, error message on failure
      */
     template<point_like P>
@@ -475,7 +475,7 @@ public:
     /**
      * @brief Fill a circle
      * @param center Center point
-     * @param radius Circle radius
+     * @param radius Circle radius, not negative; 0 fills the centre pixel
      * @return Expected<void> - empty on success, error message on failure
      */
     template<point_like P>
@@ -486,6 +486,10 @@ public:
 
     /**
      * @brief Draw an ellipse outline
+     *
+     * Neither radius is negative. With one of them 0 the ellipse is the line of pixels through
+     * the centre along the other; with both, the centre pixel.
+     *
      * @param center Center point
      * @param rx Horizontal radius
      * @param ry Vertical radius
@@ -499,6 +503,9 @@ public:
 
     /**
      * @brief Fill an ellipse
+     *
+     * Neither radius is negative; a zero one fills what draw_ellipse() draws.
+     *
      * @param center Center point
      * @param rx Horizontal radius
      * @param ry Vertical radius
@@ -512,6 +519,9 @@ public:
 
     /**
      * @brief Draw an ellipse arc
+     *
+     * Neither radius is negative. The arc of radii 0 is the centre pixel, whatever the angles.
+     *
      * @param center Center point
      * @param rx Horizontal radius
      * @param ry Vertical radius
