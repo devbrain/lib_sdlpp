@@ -4,90 +4,119 @@
 
 #include <doctest/doctest.h>
 #include <../include/sdlpp/core/timer.hh>
-#include <thread>
 #include <atomic>
+#include <chrono>
+#include <optional>
+#include <string>
+#include <thread>
 #include <vector>
+
+namespace {
+    // A sleep or a delay may take any time past what it asks for, as the scheduler pleases, so
+    // a timer is checked against the time that passed while it measured, by the standard
+    // library's steady clock, and not against a fixed bound. The slack covers the two clocks'
+    // rounding; a reading in the wrong unit is still off by a factor of a thousand.
+    constexpr std::chrono::milliseconds clock_slack{1};
+
+    // The steady clock's time for @p work.
+    template <typename Work>
+    std::chrono::nanoseconds steady_time_of(Work&& work) {
+        const auto start = std::chrono::steady_clock::now();
+        work();
+        return std::chrono::steady_clock::now() - start;
+    }
+}
 
 TEST_CASE("Timer basic functionality") {
     using namespace sdlpp;
     using namespace std::chrono;
-    
-    SUBCASE("Elapsed time measurement") {
-        auto start = timer::elapsed();
-        std::this_thread::sleep_for(milliseconds(50));
-        auto end = timer::elapsed();
 
-        auto diff = end - start;
+    SUBCASE("Elapsed time measurement") {
+        milliseconds diff{};
+        const nanoseconds passed = steady_time_of([&diff] {
+            auto start = timer::elapsed();
+            std::this_thread::sleep_for(milliseconds(50));
+            diff = timer::elapsed() - start;
+        });
         CHECK(diff.count() >= 40); // Allow some timing variance
-        CHECK(diff.count() <= 500); // CI environments can be very slow
+        CHECK(diff <= passed + clock_slack);
     }
 
     SUBCASE("Elapsed time measurement (nanoseconds)") {
-        auto start = timer::elapsed_ns();
-        std::this_thread::sleep_for(microseconds(500));
-        auto end = timer::elapsed_ns();
-
-        auto diff = end - start;
+        nanoseconds diff{};
+        const nanoseconds passed = steady_time_of([&diff] {
+            auto start = timer::elapsed_ns();
+            std::this_thread::sleep_for(microseconds(500));
+            diff = timer::elapsed_ns() - start;
+        });
         CHECK(diff.count() >= 400'000); // At least 400μs in nanoseconds
-        CHECK(diff.count() <= 50'000'000); // CI tolerance: up to 50ms
+        CHECK(diff <= passed + clock_slack);
     }
 
     SUBCASE("Elapsed since") {
-        auto start = timer::elapsed();
-        std::this_thread::sleep_for(milliseconds(30));
-        auto elapsed = timer::elapsed_since(start);
-
+        milliseconds elapsed{};
+        const nanoseconds passed = steady_time_of([&elapsed] {
+            auto start = timer::elapsed();
+            std::this_thread::sleep_for(milliseconds(30));
+            elapsed = timer::elapsed_since(start);
+        });
         CHECK(elapsed.count() >= 20);
-        CHECK(elapsed.count() <= 200); // CI tolerance
+        CHECK(elapsed <= passed + clock_slack);
     }
 
     SUBCASE("Elapsed since (nanoseconds)") {
-        auto start = timer::elapsed_ns();
-        std::this_thread::sleep_for(microseconds(100));
-        auto elapsed = timer::elapsed_since_ns(start);
-
+        nanoseconds elapsed{};
+        const nanoseconds passed = steady_time_of([&elapsed] {
+            auto start = timer::elapsed_ns();
+            std::this_thread::sleep_for(microseconds(100));
+            elapsed = timer::elapsed_since_ns(start);
+        });
         CHECK(elapsed.count() >= 80'000); // At least 80μs
-        CHECK(elapsed.count() <= 10'000'000); // CI tolerance: up to 10ms
+        CHECK(elapsed <= passed + clock_slack);
     }
 
     SUBCASE("SDL clock") {
-        auto t1 = timer::clock::now();
-        std::this_thread::sleep_for(milliseconds(10));
-        auto t2 = timer::clock::now();
-
-        auto duration = t2 - t1;
+        timer::clock::duration duration{};
+        const nanoseconds passed = steady_time_of([&duration] {
+            auto t1 = timer::clock::now();
+            std::this_thread::sleep_for(milliseconds(10));
+            duration = timer::clock::now() - t1;
+        });
         CHECK(duration.count() >= 5);
-        CHECK(duration.count() <= 200); // CI tolerance
+        CHECK(duration <= passed + clock_slack);
     }
 }
 
 TEST_CASE("Performance counter") {
     using namespace sdlpp;
     using namespace std::chrono;
-    
+
     SUBCASE("Basic measurement") {
-        timer::performance_counter counter;
-        std::this_thread::sleep_for(milliseconds(20));
-
-        auto elapsed_ms = counter.elapsed<milliseconds>();
+        milliseconds elapsed_ms{};
+        microseconds elapsed_us{};
+        const nanoseconds passed = steady_time_of([&elapsed_ms, &elapsed_us] {
+            timer::performance_counter counter;
+            std::this_thread::sleep_for(milliseconds(20));
+            elapsed_ms = counter.elapsed<milliseconds>();
+            elapsed_us = counter.elapsed<microseconds>();
+        });
         CHECK(elapsed_ms.count() >= 15);
-        CHECK(elapsed_ms.count() <= 500); // CI tolerance
-
-        auto elapsed_us = counter.elapsed<microseconds>();
+        CHECK(elapsed_ms <= passed + clock_slack);
         CHECK(elapsed_us.count() >= 15000);
-        CHECK(elapsed_us.count() <= 500000); // CI tolerance
+        CHECK(elapsed_us <= passed + clock_slack);
     }
 
     SUBCASE("Reset functionality") {
+        milliseconds elapsed{};
         timer::performance_counter counter;
         std::this_thread::sleep_for(milliseconds(10));
-
-        counter.reset();
-        std::this_thread::sleep_for(milliseconds(5));
-
-        auto elapsed = counter.elapsed<milliseconds>();
+        const nanoseconds passed = steady_time_of([&counter, &elapsed] {
+            counter.reset();
+            std::this_thread::sleep_for(milliseconds(5));
+            elapsed = counter.elapsed<milliseconds>();
+        });
         CHECK(elapsed.count() >= 3);
-        CHECK(elapsed.count() <= 100); // CI tolerance
+        CHECK(elapsed <= passed + clock_slack); // the 10 ms before the reset are gone
     }
 
     SUBCASE("Frequency check") {
@@ -100,13 +129,14 @@ TEST_CASE("Performance counter") {
     }
 
     SUBCASE("High resolution clock") {
-        auto t1 = timer::high_resolution_clock::now();
-        std::this_thread::sleep_for(microseconds(100));
-        auto t2 = timer::high_resolution_clock::now();
-
-        auto duration = duration_cast<microseconds>(t2 - t1);
+        microseconds duration{};
+        const nanoseconds passed = steady_time_of([&duration] {
+            auto t1 = timer::high_resolution_clock::now();
+            std::this_thread::sleep_for(microseconds(100));
+            duration = duration_cast<microseconds>(timer::high_resolution_clock::now() - t1);
+        });
         CHECK(duration.count() >= 50);
-        CHECK(duration.count() <= 50000); // CI tolerance
+        CHECK(duration <= passed + clock_slack);
     }
 }
 
@@ -115,42 +145,48 @@ TEST_CASE("Delay functions") {
     using namespace std::chrono;
 
     SUBCASE("Basic delay") {
-        timer::performance_counter counter;
-        timer::delay(milliseconds(20));
-        auto elapsed = counter.elapsed<milliseconds>();
-
+        milliseconds elapsed{};
+        const nanoseconds passed = steady_time_of([&elapsed] {
+            timer::performance_counter counter;
+            timer::delay(milliseconds(20));
+            elapsed = counter.elapsed<milliseconds>();
+        });
         CHECK(elapsed.count() >= 15);
-        CHECK(elapsed.count() <= 500); // CI tolerance
+        CHECK(elapsed <= passed + clock_slack);
     }
 
     SUBCASE("Precise delay") {
-        timer::performance_counter counter;
-        timer::delay_precise(microseconds(5000)); // 5ms
-        auto elapsed = counter.elapsed<microseconds>();
-
+        microseconds elapsed{};
+        const nanoseconds passed = steady_time_of([&elapsed] {
+            timer::performance_counter counter;
+            timer::delay_precise(microseconds(5000)); // 5ms
+            elapsed = counter.elapsed<microseconds>();
+        });
         CHECK(elapsed.count() >= 3000);
-        CHECK(elapsed.count() <= 500000); // CI tolerance
+        CHECK(elapsed <= passed + clock_slack);
     }
 
     SUBCASE("Sleep for") {
-        timer::performance_counter counter;
-        timer::sleep_for(milliseconds(15));
-        auto elapsed = counter.elapsed<milliseconds>();
-
+        milliseconds elapsed{};
+        const nanoseconds passed = steady_time_of([&elapsed] {
+            timer::performance_counter counter;
+            timer::sleep_for(milliseconds(15));
+            elapsed = counter.elapsed<milliseconds>();
+        });
         CHECK(elapsed.count() >= 10);
-        CHECK(elapsed.count() <= 500); // CI tolerance
+        CHECK(elapsed <= passed + clock_slack);
     }
 
     SUBCASE("Sleep until") {
-        auto now = timer::clock::now();
-        auto target = now + milliseconds(25);
-
-        timer::performance_counter counter;
-        timer::sleep_until(target);
-        auto elapsed = counter.elapsed<milliseconds>();
-
+        milliseconds elapsed{};
+        const nanoseconds passed = steady_time_of([&elapsed] {
+            auto target = timer::clock::now() + milliseconds(25);
+            timer::performance_counter counter;
+            timer::sleep_until(target);
+            elapsed = counter.elapsed<milliseconds>();
+        });
         CHECK(elapsed.count() >= 20);
-        CHECK(elapsed.count() <= 500); // CI tolerance
+        CHECK(elapsed <= passed + clock_slack);
     }
 }
 
@@ -283,7 +319,7 @@ TEST_CASE("Scoped timer") {
     SUBCASE("Basic scoped timing") {
         std::optional<nanoseconds> recorded_time;
 
-        {
+        const nanoseconds passed = steady_time_of([&recorded_time] {
             scoped_timer timer("Test Operation",
                 [&recorded_time](const std::string& name, nanoseconds elapsed) {
                     CHECK(name == "Test Operation");
@@ -292,12 +328,12 @@ TEST_CASE("Scoped timer") {
             );
 
             std::this_thread::sleep_for(milliseconds(10));
-        }
+        });
 
         REQUIRE(recorded_time.has_value());
         auto ms = duration_cast<milliseconds>(*recorded_time);
         CHECK(ms.count() >= 5);
-        CHECK(ms.count() <= 500); // CI tolerance
+        CHECK(*recorded_time <= passed + clock_slack);
     }
 
     SUBCASE("Nested scoped timers") {
@@ -353,16 +389,19 @@ TEST_CASE("Frame limiter") {
     }
 
     SUBCASE("Frame time reporting") {
-        frame_limiter limiter(milliseconds(20)); // 50 FPS
-
-        std::this_thread::sleep_for(milliseconds(10));
-        auto frame_time = limiter.get_frame_time();
+        nanoseconds frame_time{};
+        std::optional<frame_limiter> limiter;
+        const nanoseconds passed = steady_time_of([&frame_time, &limiter] {
+            limiter.emplace(milliseconds(20)); // 50 FPS
+            std::this_thread::sleep_for(milliseconds(10));
+            frame_time = limiter->get_frame_time();
+        });
         auto frame_ms = duration_cast<milliseconds>(frame_time);
 
         CHECK(frame_ms.count() >= 1);
-        CHECK(frame_ms.count() <= 500); // CI tolerance
+        CHECK(frame_time <= passed + clock_slack);
 
-        auto fps = limiter.get_fps();
+        auto fps = limiter->get_fps();
         CHECK(fps > 0);
         CHECK(fps <= 1000); // Reasonable upper bound for CI
     }
@@ -371,9 +410,11 @@ TEST_CASE("Frame limiter") {
         frame_limiter limiter(30.0); // 30 FPS
 
         std::this_thread::sleep_for(milliseconds(50));
-        limiter.reset();
-
-        auto frame_time = limiter.get_frame_time();
-        CHECK(frame_time.count() < 100'000'000); // Less than 100ms for CI
+        nanoseconds frame_time{};
+        const nanoseconds passed = steady_time_of([&limiter, &frame_time] {
+            limiter.reset();
+            frame_time = limiter.get_frame_time();
+        });
+        CHECK(frame_time <= passed + clock_slack); // the 50 ms before the reset are gone
     }
 }
